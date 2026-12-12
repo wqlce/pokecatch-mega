@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.14.0
+// @version      1.15.0
 // @description  Mega 石收集进度与可选挂机。精英培养页只读试算仓库配队、培养顺序、材料和通关概率。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识、面板入口和配置键，避免升级后出现两个面板或丢失偏好。
   if (window.PCG_MEGA != null) return;
-  const VERSION = '1.14.0';
+  const VERSION = '1.15.0';
   const CFG_KEY = "pcgMegaCfgV1";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -3028,6 +3028,14 @@
     .ep .ep-title{padding-right:1px}
     .ep-box .ep-box{background:#1b192c}
     .ep .ep-order{font-size:13px}
+    .ep-gold{color:#ffda88}
+    .ep-dex{display:grid;grid-template-columns:1.12fr .88fr .9fr;align-items:center;gap:4px;padding:9px 0;font-size:13px;font-variant-numeric:tabular-nums}
+    .ep-dex+.ep-dex{border-top:1px solid #423a54}
+    .ep-dex span:last-child{text-align:right;color:#cdc7e2}
+    .ep-dex b{color:#ffda88}
+    .ep-filters button[data-id=future]{border:1px solid #6d5c90}
+    .ep .ep-title+span{font-variant-numeric:tabular-nums;text-align:right}
+    @media(max-width:350px){.ep-filters button{padding-inline:1px}.ep-dex{font-size:12px}}
   `;
   function createPlanner(D) {
     'use strict';
@@ -3038,6 +3046,19 @@
     const count = (v) => (Number.isSafeInteger(+v) && +v > 0 ? +v : 0);
     const unique = (a) => [...new Set(a)];
     const label = { kanto: '关都', johto: '城都', hoenn: '丰缘', sinnoh: '神奥', unova: '合众', kalos: '卡洛斯' };
+    function shinyBook(owned) {
+      const bonus = {},
+        dex = {};
+      for (const k of regions) {
+        const pool = D.region[k].shiny,
+          total = pool.length,
+          n = pool.filter((id) => owned.has(id)).length;
+        const step = Math.floor((10 * n) / total);
+        bonus[k] = step * 0.02;
+        dex[k] = { n, total, need: step === 10 ? 0 : Math.ceil(((step + 1) * total) / 10) - n };
+      }
+      return { bonus, dex };
+    }
     function read(s, opt = {}) {
       if (!s?.adv || !Array.isArray(s.mons) || !s.mons.length)
         throw Error('尚未读到队伍。请先在游戏里进入冒险，再刷新。');
@@ -3056,8 +3077,7 @@
         return unlock > r.end || badges.has(r.badge);
       };
       const cap = (k) => (beat(k) ? 100 : (D.region[k]?.caps[Math.max(0, unlock - D.region[k].start)] ?? 100));
-      const bonus = {},
-        caught = new Set(),
+      const caught = new Set(),
         spark = new Set();
       for (const [key, d] of Object.entries(s.dex || {})) {
         if (d) caught.add(+key);
@@ -3066,10 +3086,7 @@
           spark.add(facts[key]?.root);
         }
       }
-      for (const k of regions) {
-        const pool = D.region[k].shiny;
-        bonus[k] = Math.floor((10 * pool.filter((id) => spark.has(id)).length) / pool.length) * 0.02;
-      }
+      const { bonus, dex } = shinyBook(spark);
       const mons = [],
         byUid = new Map();
       for (const m of s.mons) {
@@ -3166,6 +3183,8 @@
         mons,
         others,
         bonus,
+        dex,
+        shinyIds: [...spark].filter(Number.isInteger),
         shop,
         unlocked,
         night,
@@ -3642,7 +3661,8 @@
       if ((to.r > m.r && !p.unlocked) || ((to.r > m.r || to.lv > m.lv) && to.lv > m.cap)) return null;
       let needXP = 0,
         missing = 0,
-        stones = 0;
+        stones = 0,
+        gemValue = 0;
       const phases = [];
       for (let i = m.r; i <= to.r; i++) {
         const start = i === m.r ? m.lv : 5,
@@ -3698,6 +3718,7 @@
             addCost(spend, kinds[0], 1);
             rest--;
             stones++;
+            gemValue += D.gemPrices[Number(kinds[0].split(':')[1])];
           }
           steps.push({ rank: i, pay });
         }
@@ -3725,8 +3746,15 @@
         steps.push({ rank: i, start: q.start, end: q.end, rare: q.rare, candies: q.candies, missing: rem });
       }
       if (opt.stock && missing) return null;
-      const weight = 1 + stones + missing / 15000000 + needXP / 30000000 + Object.keys(material).length * 1.2;
-      return { from: m, to, spend, steps, missing, needXP, path, stones, weight };
+      // Benchmark the gems already owned against their shop price. This does not assume a purchase.
+      const gemCost = opt.mode === 'max' ? stones : gemValue / D.gemPrices[0];
+      const weight = 1 + gemCost + missing / 15000000 + needXP / 30000000 + Object.keys(material).length * 1.2;
+      const boost = {};
+      if (m.sh && path.length) {
+        const next = register(p, path);
+        for (const k of regions) if (next.bonus[k] > p.bonus[k]) boost[k] = next.bonus[k];
+      }
+      return { from: m, to, spend, steps, missing, needXP, path, stones, gemValue, weight, boost };
     }
     function changes(p, m, opt) {
       const variants = [{ m, path: [], bill: {} }];
@@ -3765,7 +3793,7 @@
     }
     function choices(p, m, opt = {}) {
       const list = [];
-      if (opt.mode === 'free') return list;
+      if (opt.mode === 'free' || (opt.shiny === 'only' && !m.sh)) return list;
       const max = opt.rank === false ? m.r : Math.min(5, Math.max(m.r, opt.rankLimit ?? 5));
       for (const variant of changes(p, m, opt)) {
         const v = variant.m;
@@ -3986,22 +4014,29 @@
           !p.mons.some((m) => m.u !== from.u && m.id === from.id)
         )
           continue;
-        if (to.side !== f.side || (to.r > Math.max(f.t, from.r) && (options.mode !== 'long' || to.r > f.t + 1)))
-          continue;
+        if (to.side !== f.side || to.r > Math.max(f.t, from.r)) continue;
         const b = power(to)[0];
         const existing = inTeam.has(from.u);
         const cost = existing ? power(from)[0] : floor;
         const gain = (b - cost) / scale;
         if (!existing && b < floor * 0.5) continue;
         const val =
-          (gain + (b / scale) * 0.34 + (existing ? 0.18 : 0)) / (options.mode === 'save' ? Math.sqrt(a.weight) : 1);
+          (gain + (b / scale) * 0.34 + (existing ? 0.18 : 0)) /
+          (options.mode === 'save' ? Math.sqrt(a.weight) : options.mode === 'long' ? a.weight ** 0.12 : 1);
         const pick = { a, val };
         const prev = buckets.get(to.u);
         if (!prev || val > prev.val) buckets.set(to.u, pick);
         top.push(pick);
       }
       const byVal = (x, y) => y.val - x.val;
-      const selections = [...buckets.values()].sort(byVal).slice(0, q.short);
+      const ordered = [...buckets.values()].sort(byVal);
+      const prefer = options.shiny === 'prefer';
+      // Reserve additional simulation slots. A low-level shiny copy must get a chance
+      // even if the ordinary copy already appears in a strong current team.
+      const selections = unique([
+        ...ordered.slice(0, q.short),
+        ...(prefer ? ordered.filter((v) => v.a.to.sh).slice(0, q.try + 1) : []),
+      ]);
       const ids = new Set(selections.map((c) => c.a.from.u));
       for (const o of top.sort(byVal)) {
         if (selections.length >= q.short * 1.7) break;
@@ -4013,36 +4048,54 @@
         .slice(0, 16);
       const results = [];
       for (const { a } of selections) {
+        const sim = Object.keys(a.boost).length ? makeArena({ ...p, bonus: { ...p.bonus, ...a.boost } }, f) : ar;
         const tests = tryTeams(f, lineup, a.to, scores, extra)
           .filter((t) => valid(f, t))
-          .map((team) => record(ar, team, q.probe));
-        if (tests.length) results.push({ a, peak: tests.sort(bestFirst)[0] });
+          .map((team) => record(sim, team, q.probe));
+        if (tests.length) results.push({ a, sim, peak: tests.sort(bestFirst)[0] });
       }
       results.sort((x, y) => bestFirst(x.peak, y.peak) || x.a.weight - y.a.weight);
       const finals = unique([
         ...results.slice(0, q.try + 1),
         ...results.filter((x) => inTeam.has(x.a.from.u)).slice(0, q.try),
+        ...(prefer ? results.filter((x) => x.a.to.sh).slice(0, q.try) : []),
       ]);
       const checked = [];
-      for (const { a, peak } of finals) {
+      for (const { a, peak, sim } of finals) {
         const beforeTeam = peak.team.map((m) => (m.u === a.from.u ? a.from : m));
         const prior = valid(f, beforeTeam) ? record(ar, beforeTeam, q.full) : null;
-        const held = record(ar, peak.team, q.full);
+        const held = record(sim, peak.team, q.full);
         checked.push({ a, prior, held });
       }
       return checked;
     }
-    const upgraded = (p, a) => ({
-      ...p,
-      wallet: debit(p.wallet, a.spend),
-      mons: p.mons.map((x) => (x.u === a.from.u ? a.to : x)),
-    });
+    function register(p, path) {
+      const owned = new Set(p.shinyIds);
+      for (const step of path) {
+        owned.add(step.id);
+        owned.add(facts[step.id].root);
+      }
+      return { ...shinyBook(owned), shinyIds: [...owned] };
+    }
+    function upgraded(p, a) {
+      const book = a.to.sh && a.path.length ? register(p, a.path) : {};
+      return {
+        ...p,
+        ...book,
+        wallet: debit(p.wallet, a.spend),
+        mons: p.mons.map((x) => (x.u === a.from.u ? a.to : x)),
+      };
+    }
+    api.preview = upgraded;
 
     function pickValue(delta, options) {
       const gain = delta.wins * 4 + delta.winGain * 1.6 + delta.damage * 0.44;
       const weight = delta.action.weight;
       if (options.mode === 'save') return gain / weight;
-      if (options.mode === 'long') return (gain + delta.cover * 0.16 + delta.high * 0.12) / weight ** 0.15;
+      if (options.mode === 'long') {
+        const reach = delta.cover * 0.22 + delta.high * 0.18 + delta.reuse * 0.38;
+        return (gain + reach + delta.futureWins * 0.8) / weight ** 0.22;
+      }
       return gain / weight ** 0.18;
     }
     function diff(row, now) {
@@ -4057,29 +4110,73 @@
     function judge(old, newer, threshold) {
       const gained = [],
         lost = [],
-        impact = [];
+        impact = [],
+        futureGained = [],
+        futureLost = [],
+        futureImpact = [];
+      const current = new Map(),
+        helped = new Set();
       let winGain = 0,
         damage = 0,
         cover = 0,
-        high = 0;
+        high = 0,
+        reuse = 0;
       old.forEach((r, i) => {
         const x = newer[i],
           d = diff(r, x),
           win = d.after - d.before,
           pct = d.progress - d.fromProgress;
-        if (d.before < threshold && d.after >= threshold) gained.push(d.key);
-        if (d.before >= threshold && d.after < threshold) lost.push(d.key);
-        if (Math.abs(win) > 0.00001 || Math.abs(pct) > 0.001) impact.push(d);
-        if (d.before < threshold || d.after < threshold) {
-          winGain += win;
-          damage += pct;
+        const parent = r.f.parent,
+          gate = current.get(parent);
+        if (!parent) current.set(d.key, d);
+        const before = d.before >= threshold && (!gate || gate.before >= threshold);
+        const after = d.after >= threshold && (!gate || gate.after >= threshold);
+        if (!before && after) (parent ? futureGained : gained).push(d.key);
+        if (before && !after) (parent ? futureLost : lost).push(d.key);
+        if (Math.abs(win) > 0.00001 || Math.abs(pct) > 0.001 || before !== after)
+          (parent ? futureImpact : impact).push(d);
+        if (!before || !after) {
+          // A forecast behind a presently blocked tier gets partial credit for progress,
+          // and cannot be counted as cleared until the prerequisite also passes.
+          const share = gate && gate.after < threshold ? 0.45 : 1;
+          winGain += win * share;
+          damage += pct * share;
           if (win >= 0.035 || pct >= 0.03) {
-            cover++;
-            if (r.f.t >= 3) high++;
+            if (parent && helped.has(parent)) reuse += share;
+            if (!parent) helped.add(d.key);
+            cover += share;
+            if (r.f.t >= 3) high += share;
           }
         }
       });
-      return { wins: gained.length - lost.length, winGain, damage, cover, high, gained, lost, impact };
+      const futureWins = futureGained.length - futureLost.length;
+      return {
+        wins: gained.length - lost.length + futureWins,
+        winGain,
+        damage,
+        cover,
+        high,
+        reuse,
+        gained,
+        lost,
+        impact,
+        futureGained,
+        futureLost,
+        futureImpact,
+        futureWins,
+      };
+    }
+    function orderedIdeas(ideas, opt) {
+      ideas.sort((a, b) => b.value - a.value || a.action.weight - b.action.weight);
+      const first = ideas[0];
+      if (opt.shiny === 'prefer' && first?.value > 0 && !first.action.to.sh) {
+        // Preference is applied to the cost-adjusted benefit, never to simulated odds.
+        const favorite = ideas.findIndex(
+          (x) => x.action.to.sh && x.value >= first.value * 0.85 && x.wins >= first.wins,
+        );
+        if (favorite > 0) ideas.unshift(...ideas.splice(favorite, 1));
+      }
+      return ideas;
     }
     function collect(rows, scans, opt) {
       const table = new Map();
@@ -4101,7 +4198,7 @@
         rec.value = pickValue(rec, opt);
         list.push(rec);
       }
-      return list.sort((a, b) => b.value - a.value || a.action.weight - b.action.weight);
+      return orderedIdeas(list, opt);
     }
     function evaluate(p, rows, idea, options) {
       const a = idea.action,
@@ -4110,7 +4207,7 @@
       const changed = rows.map((row, i) => {
         const { f, after } = row;
         const teams = [],
-          trained = after.team.some((m) => m.u === a.from.u);
+          trained = after.team.some((m) => m.u === a.from.u || (m.sh && a.boost[facts[m.id].reg]));
         const rec = idea.proposal.get(i);
         if (!trained && !rec) return after;
         const ar = makeArena(next, f);
@@ -4135,8 +4232,20 @@
       result.value = pickValue(result, options);
       return result;
     }
+    function agenda(p, opt) {
+      if (opt.mode !== 'long') return p.targets;
+      const forecast = p.targets
+        .filter((f) => f.t < 5)
+        .map((f) => ({ ...f, t: f.t + 1, parent: f.key, key: f.tag + ':' + f.id + '/' + (f.t + 1) }));
+      return [...p.targets, ...forecast];
+    }
+    api.agenda = agenda;
+    function describeStep(a, delta) {
+      const { impact, gained, lost, futureGained, futureLost, futureImpact } = delta;
+      return { ...a, impact, gained, lost, futureGained, futureLost, futureImpact };
+    }
     async function plan(p, options = {}, notify = () => {}) {
-      const opt = { threshold: 0.5, mode: 'max', limit: 4, ...options };
+      const opt = { threshold: 0.5, mode: 'long', shiny: 'prefer', limit: 4, ...options };
       const q = precision(opt),
         limit = opt.mode === 'free' ? 0 : clamp(+opt.limit || 4, 1, 10);
       const rows = [],
@@ -4145,8 +4254,9 @@
       const baseline = p,
         history = [];
       const tell = async (phase, i, n, round, f) => notify({ phase, i, n, round, limit, key: f?.key });
-      for (const f of p.targets) {
-        await tell('box', rows.length, p.targets.length, 0, f);
+      const tasks = agenda(p, opt);
+      for (const f of tasks) {
+        await tell('box', rows.length, tasks.length, 0, f);
         const best = search(p, f, opt);
         const { current, ...before } = best;
         rows.push({ f, current, initial: before, before, after: before });
@@ -4154,11 +4264,7 @@
       const visited = new Set();
       for (let k = 0; k < limit; k++) {
         if (rows.every((x) => x.after.win >= opt.threshold)) break;
-        const rankLimit = Math.min(
-          5,
-          Math.max(...rows.filter((x) => x.after.win < opt.threshold).map((x) => x.f.t)) +
-            (opt.mode === 'long' ? 1 : 0),
-        );
+        const rankLimit = Math.min(5, Math.max(...rows.filter((x) => x.after.win < opt.threshold).map((x) => x.f.t)));
         const available = p.mons
           .flatMap((m) => choices(p, m, { ...opt, rankLimit }))
           .filter((a) => !visited.has(a.from.u + ':' + a.to.id + ':' + a.to.r + ':' + a.to.lv));
@@ -4176,24 +4282,31 @@
         }
         const ranked = collect(rows, scans, opt);
         if (!ranked.length) break;
-        const selected = ranked.slice(0, q.refine + 1),
+        const selected = unique([
+            ...ranked.slice(0, q.refine + 1),
+            ...(opt.shiny === 'prefer' ? ranked.filter((x) => x.action.to.sh).slice(0, 2) : []),
+          ]),
           checked = [];
         for (const idea of selected) {
           await tell('validate', checked.length, selected.length, k + 1);
           const res = evaluate(p, rows, idea, opt);
           checked.push(res);
         }
-        checked.sort((a, b) => b.value - a.value || a.action.weight - b.action.weight);
-        const candidates = checked.filter(
-          (r) => r.wins >= 0 && r.lost.length === 0 && (r.wins || r.winGain >= 0.045 || r.damage >= 0.035),
+        const candidates = orderedIdeas(
+          checked.filter(
+            (r) =>
+              r.wins >= 0 &&
+              !r.lost.length &&
+              !r.futureLost.length &&
+              (r.wins || r.winGain >= 0.045 || r.damage >= 0.035),
+          ),
+          opt,
         );
-        if (!k)
-          for (const alt of candidates.slice(0, 5))
-            alternatives.push({ ...alt.action, impact: alt.impact, gained: alt.gained });
+        if (!k) for (const alt of candidates.slice(0, 5)) alternatives.push(describeStep(alt.action, alt));
         const chosen = candidates[0];
         if (!chosen) break;
-        const { action, next, changed, gained, impact } = chosen;
-        steps.push({ ...action, impact, gained });
+        const { action, next, changed } = chosen;
+        steps.push(describeStep(action, chosen));
         history.push(changed);
         p = next;
         rows.forEach((row, i) => (row.after = changed[i]));
@@ -4224,18 +4337,24 @@
         checked = [];
       for (const [i, r] of rows.entries()) {
         await tell('audit', i, rows.length, steps.length, r.f);
-        const ar = makeArena(base, r.f),
+        const arenas = new Map(),
           memo = new Map();
-        const measure = (team) => {
-          const key = team.map((m) => m.u + '-' + m.id + '-' + m.lv + '-' + m.r).join(',');
-          if (!memo.has(key)) memo.set(key, { team, ...ar.simulate(team, n, 750000) });
+        const measure = (team, p) => {
+          const key = team
+            .map((m) => [m.u, m.id, m.lv, m.r, m.sh ? p.bonus[facts[m.id].reg] : 0].join('-'))
+            .join(',');
+          if (!memo.has(key)) {
+            const stamp = Object.values(p.bonus).join('/');
+            if (!arenas.has(stamp)) arenas.set(stamp, makeArena(p, r.f));
+            memo.set(key, { team, ...arenas.get(stamp).simulate(team, n, 750000) });
+          }
           return memo.get(key);
         };
-        const original = measure(r.current.team);
+        const original = measure(r.current.team, base);
         const groups = [r.current.team, r.initial.team, r.before.team, ...history.map((stage) => stage[i].team)];
         for (const [j, p] of stages.entries()) {
           const lineups = groups.map((g) => g.map((m) => p.mons[m.u])).filter((g) => valid(r.f, g));
-          const v = lineups.length ? lineups.map(measure).sort(bestFirst)[0] : measure([]);
+          const v = lineups.length ? lineups.map((team) => measure(team, p)).sort(bestFirst)[0] : measure([], p);
           trials[j].push(v);
         }
         checked.push({ f: r.f, current: original, before: trials[0][i], after: trials[0][i] });
@@ -4245,27 +4364,45 @@
         score = 0;
       for (let i = 0; i < steps.length; i++) {
         const d = judge(checked, trials[i + 1], opt.threshold);
-        verified.push({ ...steps[i], impact: d.impact, gained: d.gained, lost: d.lost });
+        verified.push(describeStep(steps[i], d));
         const all = judge(
           checked.map((r) => ({ f: r.f, after: r.before })),
           trials[i + 1],
           opt.threshold,
         );
         let rank = all.wins * 100 + all.winGain + all.damage * 0.2;
-        if (all.lost.length === 0 && rank > score + 0.008 && (all.wins || all.winGain > 0.04 || all.damage > 0.04)) {
+        if (
+          !all.lost.length &&
+          !all.futureLost.length &&
+          rank > score + 0.008 &&
+          (all.wins || all.winGain > 0.04 || all.damage > 0.04)
+        ) {
           score = rank;
           top = i + 1;
         }
         checked.forEach((r, k) => (r.after = trials[i + 1][k]));
       }
       checked.forEach((r, i) => (r.after = trials[top][i]));
-      const current = checked.filter((r) => pass(r.current)).length,
-        before = checked.filter((r) => pass(r.before)).length,
-        after = checked.filter((r) => pass(r.after)).length;
-      const gained = checked.filter((r) => !pass(r.before) && pass(r.after)).length;
+      const live = checked.filter((r) => !r.f.parent),
+        future = checked.filter((r) => r.f.parent);
+      const current = live.filter((r) => pass(r.current)).length,
+        before = live.filter((r) => pass(r.before)).length,
+        after = live.filter((r) => pass(r.after)).length;
+      const gained = live.filter((r) => !pass(r.before) && pass(r.after)).length;
+      const parent = new Map(live.map((r) => [r.f.key, r]));
+      for (const row of future) {
+        const first = parent.get(row.f.parent);
+        row.ready = pass(first.after);
+        row.passBefore = pass(first.before) && pass(row.before);
+        row.passAfter = row.ready && pass(row.after);
+      }
+      const futureGain = future.filter((r) => r.passAfter && !r.passBefore).length;
       return {
+        bonus: stages[top].bonus,
         steps: verified.slice(0, top),
-        rows: checked,
+        rows: live,
+        future,
+        futureGain,
         alternatives: alternatives.filter((a) => !top || a.to.u !== verified[0].to.u),
         gained,
         left: stages[top].wallet,
@@ -4301,7 +4438,8 @@
     const prefKey = 'pcgElitePrefs1',
       dataKey = 'pcgEliteLast1';
     const defaults = {
-      mode: 'max',
+      mode: 'long',
+      shiny: 'prefer',
       threshold: 0.5,
       scope: 'all',
       quality: 'normal',
@@ -4332,7 +4470,8 @@
       }
     }
     const num = (n) => n.toLocaleString('zh-CN');
-    const percent = (n) => (n > 0 && n < 0.01 ? '<1%' : n > 0.99 && n < 1 ? '>99%' : Math.round(n * 100) + '%');
+    const percent = (n) =>
+      n > 0 && n < 0.01 ? '<1%' : n > 0.99 && n < 1 ? '>99%' : Number((n * 100).toFixed(1)) + '%';
     const pct = (x) => text(percent(x));
     const amount = (n) =>
       n >= 1e8 ? (n / 1e8).toFixed(2) + ' 亿' : n >= 1e4 ? (n / 1e4).toFixed(1) + ' 万' : num(n);
@@ -4340,7 +4479,8 @@
     const monName = (m) => (m.sh ? '✦ ' : '') + (db.mons[m.id]?.name || '未知');
     const level = (m) => 'Lv.' + m.lv + ' · ' + grade(m.r) + '阶';
     const name = (f) => (f.tag === 'zone' ? db.mons[f.foe].name : engine.label[f.id] + '联盟') + ' ' + grade(f.t);
-    const find = (k) => view.targets.find((f) => f.key === k);
+    const find = (k) =>
+      view.targets.find((f) => f.key === k) || engine.agenda(view, settings).find((f) => f.key === k);
     const title = (k) => (find(k) ? name(find(k)) : '精英');
     const windows = (f) =>
       f.mega
@@ -4389,11 +4529,53 @@
       t +
       '</label>';
     const modes = [
+      ['long', '长期培养'],
       ['max', '多过几关'],
       ['save', '少花资源'],
-      ['long', '长期培养'],
       ['free', '只换队'],
     ];
+    const priorities = [
+      ['prefer', '优先异色'],
+      ['only', '只练异色'],
+      ['neutral', '不分颜色'],
+    ];
+    function preference() {
+      if (settings.mode === 'free') return '只换队';
+      return (
+        modes.find((a) => a[0] === settings.mode)[1] + ' · ' + priorities.find((a) => a[0] === settings.shiny)[1]
+      );
+    }
+    function dexTable() {
+      const n = view.mons.filter((m) => m.sh).length;
+      const rows = Object.entries(engine.label)
+        .map(([k, title]) => {
+          const d = view.dex[k];
+          return (
+            '<div class="ep-dex" data-dex="' +
+            k +
+            '"><span>' +
+            title +
+            ' <b>+' +
+            pct(view.bonus[k]) +
+            '</b></span><span>' +
+            d.n +
+            ' / ' +
+            d.total +
+            '</span><span>' +
+            (d.need ? '差 ' + d.need + ' 种' : '已满') +
+            '</span></div>'
+          );
+        })
+        .join('');
+      return more(
+        '<span class="ep-gold">✦</span> 异色加成 <span class="ep-soft">· 仓库 ' + n + ' 只</span>',
+        rows +
+          note('每收集该区 10% 的计入物种，加成增加 2 个百分点，最高 20%。传说、幻之和部分任务宝可梦不计入分母。') +
+          note(
+            '异色神兽和异色 Mega 也享受对应地区加成。精英队最多各带 1 只传说和 1 只 Mega，传说 Mega 同时占两个名额。',
+          ),
+      );
+    }
     function fingerprint(x) {
       let h = 2166136261,
         k = 5381;
@@ -4441,15 +4623,26 @@
     }
     function options() {
       const free = settings.mode === 'free';
+      const threshold = field('threshold', '达标胜率', [
+        [0.3, '30%'],
+        [0.5, '50%'],
+        [0.8, '80%'],
+        [0.95, '95%'],
+      ]);
       const goal =
         '<div class="ep-fields">' +
         field('mode', '培养目标', modes) +
-        field('threshold', '达标胜率', [
-          [0.3, '30%'],
-          [0.5, '50%'],
-          [0.8, '80%'],
-          [0.95, '95%'],
-        ]) +
+        (free
+          ? threshold
+          : field('shiny', '投入偏好', priorities) +
+            threshold +
+            field('limit', '最多培养', [
+              [1, '只看第一步'],
+              [2, '2 步'],
+              [4, '4 步'],
+              [6, '6 步'],
+              [10, '10 步'],
+            ])) +
         '</div>';
       const scope = field('scope', '关卡范围', [
         ['all', '全部精英'],
@@ -4467,14 +4660,7 @@
         scope +
         quality +
         (!free
-          ? field('limit', '最多培养', [
-              [1, '只看第一步'],
-              [2, '2 步'],
-              [4, '4 步'],
-              [6, '6 步'],
-              [10, '10 步'],
-            ]) +
-            field('stock', '经验来源', [
+          ? field('stock', '经验来源', [
               [0, '允许刷经验'],
               [1, '仅背包道具'],
             ])
@@ -4487,7 +4673,16 @@
             check('rank', '升阶') +
             check('evo', '进化 / Mega') +
             '</div>') +
-        note('等级、背包和组队限制按当前存档计算。精英每个区域只看下一阶，限时关按开放时估算。');
+        note('按当前等级、背包与组队限制试算。限时关按开放时估算。') +
+        (free
+          ? ''
+          : note(
+              settings.shiny === 'only'
+                ? '只把资源分给异色，普通队员仍可上场。'
+                : settings.shiny === 'prefer'
+                  ? '达标收益相近时先养异色，保留明显更强的普通选择。'
+                  : '所有队员按试算收益排序。',
+            ));
       return goal + more('范围与资源', controls);
     }
     function home() {
@@ -4511,7 +4706,7 @@
         settings.mode === 'free'
           ? '用现有仓库找队伍，不考虑任何培养。'
           : settings.mode === 'long'
-            ? '优先兼顾多关和高阶精英。'
+            ? '兼顾当前和后一阶，优先能多次上场的队员。'
             : settings.mode === 'save'
               ? '优先用较少的资源提高胜率。'
               : '先找不花资源的队伍，再比较培养收益。';
@@ -4523,6 +4718,7 @@
         note(info || hint, info ? 'warm' : '') +
         button('start', '开始试算', 'ep-primary', info ? 'disabled' : '') +
         note('不换队、不消耗道具。' + (CFG.auto ? '原有 Mega 挂机仍在运行。' : '')) +
+        dexTable() +
         (!view.auto ? note('游戏的自动换人已关闭，联盟按上场顺序计算。', 'warm') : '') +
         (view.unknown ? note('有 ' + view.unknown + ' 只资料不全，已排除。', 'warm') : '') +
         (view.link ? note('地区尚未连通，已按队员所属地区分组。') : '') +
@@ -4751,8 +4947,33 @@
       }
       return '<ol class="ep-list">' + todo.map((s) => '<li>' + s + '</li>').join('') + '</ol>';
     }
+    function traits(m, bonus) {
+      const d = db.mons[m.id];
+      const sh = m.sh ? '<span class="ep-gold">异色 +' + pct(bonus[d.reg] || 0) + '</span>' : '';
+      return [sh, d.lg ? '传说' : '', d.sp === 'mega' ? 'Mega' : ''].filter(Boolean).join(' · ');
+    }
     function action(a, i, other = false) {
-      const added = a.gained.length;
+      const added = a.gained.length,
+        next = a.futureGained.length;
+      const bonus = { ...view.bonus };
+      if (!other) for (const prior of report.steps.slice(0, i)) Object.assign(bonus, prior.boost);
+      Object.assign(bonus, a.boost);
+      const used = (rows) => rows.filter((row) => row.after.team.some((m) => m.u === a.to.u)).length;
+      const reuse = other
+        ? ''
+        : note(
+            '计划上场 · 当前 ' +
+              used(report.rows) +
+              ' 关' +
+              (report.future.length ? ' · 后阶 ' + used(report.future) + ' 关' : ''),
+          );
+      const types = traits(a.to, bonus);
+      const kind = types
+        ? types +
+          (a.to.sh ? ' · ' + engine.label[db.mons[a.to.id].reg] : '') +
+          (Object.keys(a.boost).length ? ' · 图鉴升档' : '')
+        : '';
+      const delta = [added ? '+' + added + ' 关' : '', next ? '后阶 +' + next : ''].filter(Boolean).join('<br>');
       const headline =
         '<span class="ep-order">' +
         (other ? '↗' : i + 1) +
@@ -4761,66 +4982,82 @@
         '</b><small>' +
         changesLine(a) +
         '</small></div><span class="' +
-        (added ? 'ok' : 'ep-soft') +
+        (delta ? 'ok' : 'ep-soft') +
         '">' +
-        (added ? '+' + added + ' 关' : '提升胜率') +
+        (delta || '提升进度') +
         '</span>';
       const info =
-        pair('当前 ' + level(a.from), engine.label[a.from.reg] || '', 'ep-small') +
+        pair('当前 ' + level(a.from), kind ? kind : engine.label[a.from.reg] || '', 'ep-small') +
+        reuse +
         (a.missing
           ? note('用完计划内糖果，还需 ' + amount(a.missing) + ' 经验', 'warm')
           : note('现有资源够用', 'ok')) +
         (other
           ? '<div class="ep-cost">' + (bill(a.spend) || '只需练级') + '</div>'
-          : '<details class="ep-recipe"><summary>材料和练级顺序</summary>' + stepsOf(a) + '</details>');
-      const best = a.impact
-        .slice()
-        .sort(
-          (x, y) =>
-            Number(a.gained.includes(y.key)) - Number(a.gained.includes(x.key)) ||
-            y.after - y.before - (x.after - x.before) ||
-            y.progress - x.progress,
-        );
-      const items = best.filter((x) => x.before !== x.after || Math.abs(x.progress - x.fromProgress) > 0.03);
-      const list = items
-        .slice(0, Math.max(3, added))
-        .map((x) => {
-          const value =
-            x.before === 0 && x.after === 0
-              ? '进度 ' + pct(x.fromProgress) + ' → ' + pct(x.progress)
-              : pct(x.before) + ' → ' + pct(x.after);
-          return button(
-            'focus',
-            '<span>' +
-              title(x.key) +
-              '</span><span class="' +
-              (a.gained.includes(x.key) ? 'ok' : '') +
-              '">' +
-              value +
-              ' ›</span>',
-            'ep-link',
-            'data-id="' + x.key + '"',
+          : '<details class="ep-recipe"><summary>材料和练级顺序</summary>' +
+            (a.gemValue ? note('宝石参考价 ' + num(a.gemValue) + ' 碎片，使用库存即可。') : '') +
+            stepsOf(a) +
+            '</details>');
+      function links(data, wins) {
+        const best = data
+          .slice()
+          .sort(
+            (x, y) =>
+              Number(wins.includes(y.key)) - Number(wins.includes(x.key)) ||
+              y.after - y.before - (x.after - x.before) ||
+              y.progress - y.fromProgress - (x.progress - x.fromProgress),
           );
-        })
-        .join('');
-      const hint = a.lost?.length ? note('此步可能暂时失去 ' + a.lost.map(title).join('、'), 'warm') : '';
+        const items = best.filter(
+          (x) => wins.includes(x.key) || x.before !== x.after || Math.abs(x.progress - x.fromProgress) > 0.03,
+        );
+        return items
+          .slice(0, Math.max(3, wins.length))
+          .map((x) => {
+            const value =
+              x.before === 0 && x.after === 0
+                ? '进度 ' + pct(x.fromProgress) + ' → ' + pct(x.progress)
+                : pct(x.before) + ' → ' + pct(x.after);
+            return button(
+              'focus',
+              '<span>' +
+                title(x.key) +
+                '</span><span class="' +
+                (wins.includes(x.key) ? 'ok' : '') +
+                '">' +
+                value +
+                ' ›</span>',
+              'ep-link',
+              'data-id="' + x.key + '"',
+            );
+          })
+          .join('');
+      }
+      const list = links(a.impact, a.gained),
+        fore = links(a.futureImpact, a.futureGained);
+      const lost = [...a.lost, ...a.futureLost];
+      const hint = lost.length ? note('此步可能暂时失去 ' + lost.map(title).join('、'), 'warm') : '';
       return more(
         headline,
-        info + hint + (!other && list ? note(added ? '这一步的主要变化' : '此步未新增达标关') + list : ''),
+        info +
+          hint +
+          (!other && list ? note('当前关卡') + list : '') +
+          (!other && fore ? note('后阶预演') + fore : ''),
         i === 0 && !other,
       );
     }
     function training() {
       let t = '';
       if (report.steps.length) {
-        t += note('按顺序培养，资源已逐步扣除。');
+        if (report.future.length) t += note('按顺序培养。后阶预计新增 ' + report.futureGain + ' 关，单独统计。');
+        else t += note('按顺序培养，资源已逐步扣除。');
         t += report.steps.map((a, i) => action(a, i)).join('');
       } else if (settings.mode === 'free') {
         t += note('只换队模式不分配资源。到「配队」查看各关阵容。');
       } else if (report.before === report.rows.length) {
-        t += note('现有队员已能达到全部目标，先不用投入。', 'ok');
+        t += note('当前关卡都能达标，先不用投入。', 'ok');
       } else {
         t += note('当前条件下没有找到值得优先投入的步骤。先看「配队」里能直接打的关。');
+        if (settings.shiny === 'only') t += note('只练异色会跳过普通队员的培养，可以改为优先异色。');
         if (settings.stock) t += note('可以允许刷经验后再算一次。');
       }
       const free = report.rows.filter((r) => cutoff(r.before.win) && !cutoff(r.current.win));
@@ -4835,13 +5072,24 @@
       }
       return t;
     }
-    function lineup(title, q) {
+    function lineup(title, q, bonus = view.bonus) {
       if (!q.team.length) return note(title + ' · 还没设置可用队伍');
       return (
         '<div class="ep-lineup">' +
         pair('<b>' + title + '</b>', pct(q.win)) +
         '<div class="ep-grid">' +
-        q.team.map((m) => '<div><b>' + monName(m) + '</b><small>' + level(m) + '</small></div>').join('') +
+        q.team
+          .map(
+            (m) =>
+              '<div><b>' +
+              monName(m) +
+              '</b><small>' +
+              level(m) +
+              '</small>' +
+              (traits(m, bonus) ? '<small>' + traits(m, bonus) + '</small>' : '') +
+              '</div>',
+          )
+          .join('') +
         '</div></div>'
       );
     }
@@ -4854,13 +5102,19 @@
         windows(f),
         !v.n
           ? '无可用队员'
-          : newWin
-            ? '培养后达标'
-            : cutoff(r.before.win)
-              ? '现在可打'
-              : f.tag === 'zone'
-                ? '平均打掉 ' + pct(v.progress)
-                : '整轮进度 ' + pct(v.progress),
+          : f.parent
+            ? !r.ready
+              ? '前一阶未达标'
+              : r.passAfter
+                ? '后阶达标'
+                : '后阶未达标'
+            : newWin
+              ? '培养后达标'
+              : cutoff(r.before.win)
+                ? '现在可打'
+                : f.tag === 'zone'
+                  ? '平均打掉 ' + pct(v.progress)
+                  : '整轮进度 ' + pct(v.progress),
         critical(v) ? '临界' : '',
       ].filter(Boolean);
       const header =
@@ -4869,15 +5123,20 @@
         '</b><small>' +
         tags.join(' · ') +
         '</small></div><span class="' +
-        (ok ? 'ok' : 'ep-soft') +
+        (ok && (!f.parent || r.ready) ? 'ok' : 'ep-soft') +
         '">' +
         (v.n ? pct(r.before.win) + ' → ' + pct(v.win) : '—') +
         '</span>';
       let info =
+        (f.parent ? note('后阶预演 · 先通过 ' + title(f.parent) + ' 才能挑战。') : '') +
         pair('原阵容', r.current.n ? pct(r.current.win) : '未配置', 'ep-small') +
         lineup('不培养，直接组队', r.before);
       const key = (q) => q.team.map((m) => [m.u, m.id, m.r, m.lv].join('_')).join(',');
-      if (key(v) !== key(r.before)) info += lineup('按计划培养后', v);
+      if (
+        key(v) !== key(r.before) ||
+        v.team.some((m) => m.sh && view.bonus[db.mons[m.id].reg] !== report.bonus[db.mons[m.id].reg])
+      )
+        info += lineup('按计划培养后', v, report.bonus);
       if (v.n) {
         const bounds = engine.interval(v.win, v.n);
         info += note(
@@ -4910,22 +5169,31 @@
         now: (r) => cutoff(r.before.win),
         low: (r) => !cutoff(r.after.win),
       };
-      const list = report.rows
-        .filter(rules[filter])
-        .sort((a, b) => b.after.win - a.after.win || b.after.progress - a.after.progress);
+      const future = filter === 'future';
+      const list = (future ? report.future.slice() : report.rows.filter(rules[filter])).sort(
+        (a, b) =>
+          Number(b.passAfter && !b.passBefore) - Number(a.passAfter && !a.passBefore) ||
+          b.after.win - a.after.win ||
+          b.after.progress - a.after.progress,
+      );
       return (
         (filter === 'free' ? note('只展示靠换队新达标的关卡。') : '') +
         '<div class="ep-filters">' +
         [
-          ['all', '全部'],
-          ['now', '现在可打'],
-          ['new', '新达标'],
+          ['all', '当前'],
+          ['now', '能打'],
+          ['new', '新增'],
           ['low', '未达标'],
+          ...(report.future.length ? [['future', '后阶']] : []),
         ]
           .map(([k, v]) => button('filter', v, '', 'aria-pressed="' + (k === filter) + '" data-id="' + k + '"'))
           .join('') +
         '</div>' +
-        note('换队后 → 培养后 · 点开看阵容。限时关按开放时估算。') +
+        note(
+          future
+            ? '后阶预演 · ' + list.length + ' 关，预计新增 ' + report.futureGain + ' 关，需前一阶也达标。'
+            : '换队后 → 培养后 · 点开看阵容。限时关按开放时估算。',
+        ) +
         (list.map(encounter).join('') || note('这组暂时没有关卡。'))
       );
     }
@@ -4933,6 +5201,7 @@
       const cash = view.wallet,
         keys = Object.keys(cash).filter((k) => cash[k] !== report.left[k]);
       const missing = report.steps.reduce((s, x) => s + x.missing, 0);
+      const gems = report.steps.reduce((s, x) => s + x.gemValue, 0);
       let out = note(
         missing
           ? '另需刷 ' + num(missing) + ' 经验，已扣除计划内糖果。'
@@ -4949,13 +5218,16 @@
             .map((k) => pair(resource(k), '<b>' + (cash[k] - report.left[k]) + '</b> / ' + cash[k], 'ep-amount'))
             .join('') +
           '</div>';
-      out += more(
-        '查看现有宝石与糖果',
-        Object.keys(cash)
-          .filter((k) => db.gems[k] || k.includes('candy') || k[1] === '.')
-          .map((k) => pair(resource(k), num(cash[k]), 'ep-amount'))
-          .join('') || note('没有读到这些物资。'),
-      );
+      if (gems) out += note('所用宝石按商店价折合 ' + num(gems) + ' 碎片。只用已有宝石，无需另付碎片。');
+      out +=
+        dexTable() +
+        more(
+          '查看现有宝石与糖果',
+          Object.keys(cash)
+            .filter((k) => db.gems[k] || k.includes('candy') || k[1] === '.')
+            .map((k) => pair(resource(k), num(cash[k]), 'ep-amount'))
+            .join('') || note('没有读到这些物资。'),
+        );
       return out + note('不计未来奖励、兑换或购买。升阶后需从 5 级重新练起。');
     }
     function results() {
@@ -4963,9 +5235,11 @@
       const count = r.rows.filter((x) => cutoff(x.after.win) && !cutoff(x.before.win) && critical(x.after)).length;
       const headline = r.gained
         ? '培养后新增 ' + r.gained + ' 关达标'
-        : r.steps.length
-          ? '先提升胜率'
-          : '先试试现有队伍';
+        : r.futureGain
+          ? '后阶预计新增 ' + r.futureGain + ' 关'
+          : r.steps.length
+            ? '先提升进度'
+            : '先试试现有队伍';
       const info =
         '<div class="ep-card hero">' +
         pair('<b>' + headline + '</b>', '<span class="ep-pill">门槛 ' + pct(r.threshold) + '</span>', 'ep-lead') +
@@ -4993,7 +5267,7 @@
         button('start', '重新试算', 'ep-quiet') +
         '</div>';
       const summary = pair(
-        '<span>' + r.rows.length + ' 关 · 每队 ' + r.n + ' 次</span>',
+        '<span>' + preference() + '<br>' + r.rows.length + ' 关 · 每队 ' + r.n + ' 次</span>',
         button('adjust', '调整方案', 'ep-quiet'),
         'ep-small',
       );
@@ -5006,15 +5280,21 @@
         (tab === 'teams' ? teams() : tab === 'cost' ? costs() : training()) +
         more(
           '试算说明',
-          note(
-            '只算每个已解锁区域和联盟的下一阶。每个关卡最多 6 只，传说与超级进化各限 1 只。只从可用仓库筛选，考虑同种限制和地区。',
-          ) +
+          note('当前关卡是每个已解锁区域和联盟的第一道未过关卡。长期培养另算后一阶，最高到Ⅴ，预演单独列出。') +
             note(
               '使用独立模拟器。夜间、固定天气、等阶衰减、口味、闪光图鉴和禁用招式会影响结果。联盟按整轮通关计算。',
             ) +
             note(
               '分批筛选阵容与培养组合，不保证找到最优解。95% 抽样区间只反映试算波动，游戏实际表现还可能受版本和队伍设置影响。',
             ) +
+            (settings.mode === 'long' || settings.mode === 'save'
+              ? note('按商店碎片价衡量升阶宝石的成本，兼顾练级经验。')
+              : '') +
+            (settings.mode !== 'free' && settings.shiny === 'prefer'
+              ? note(
+                  '初选时，若异色新增达标关数不少，且综合收益达到最优选项的 85%，优先选异色。胜率只计游戏实际加成。',
+                )
+              : '') +
             note('升级优先按当前上限估算。部分特殊进化和限时条件未纳入。操作前请在游戏中核对材料。'),
         ) +
         note(
@@ -5091,7 +5371,7 @@
       }
       if (k === 'focus') {
         detailKey = target.dataset.id;
-        filter = 'all';
+        filter = find(detailKey)?.parent ? 'future' : 'all';
         tab = 'teams';
         paint();
         const item = root.querySelector('[data-fight="' + detailKey + '"]');
@@ -5139,7 +5419,13 @@
         if (!db) {
           db = readEliteData();
           engine = createPlanner(db);
-          settings = { ...defaults, ...get(prefKey) };
+          const stored = get(prefKey) || {};
+          settings = { ...defaults, ...stored };
+          if (!priorities.some((x) => x[0] === stored.shiny)) {
+            settings.mode = 'long';
+            settings.shiny = 'prefer';
+          }
+          if (!modes.some((x) => x[0] === settings.mode)) settings.mode = 'long';
         }
         root.addEventListener('click', click);
         root.addEventListener('change', optionChanged);
@@ -5173,7 +5459,8 @@
         hereData.key !== sig &&
         (!view ||
           hereData.data.targets.length !== view.targets.length ||
-          hereData.data.mons.length !== view.mons.length)
+          hereData.data.mons.length !== view.mons.length ||
+          Object.keys(view.dex).some((k) => hereData.data.dex[k].n !== view.dex[k].n))
       )
         update();
     }
@@ -5289,6 +5576,7 @@
       "rock:4":"至尊岩石属性宝石",
       "fairy:4":"至尊妖精属性宝石"
     },
+    gemPrices: [100,170,340,1000,5000],
     region: {
       "kanto":{"start":0,"end":13,"badge":"Maître","shiny":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,147,148,149],"stages":[{"power":0.36,"double":false,"ids":[87,91,73,80,124,131]},{"power":0.48,"double":false,"ids":[95,107,57,106,95,68]},{"power":0.73,"double":false,"ids":[94,42,110,93,24,94]},{"power":0.57,"double":false,"ids":[130,148,117,148,142,149]},{"power":1.72,"double":false,"ids":[18,65,112,103,59,9]}],"caps":[20,24,30,38,46,54,62,70,75,83,88,93,95,100]},
       "johto":{"start":14,"end":29,"badge":"Maître Johto","shiny":[152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,242,246,247,248],"stages":[{"power":0.4,"double":false,"ids":[178,203,124,103,80,178]},{"power":0.57,"double":false,"ids":[168,49,73,205,89,169]},{"power":0.75,"double":false,"ids":[237,106,107,95,214,68]},{"power":0.82,"double":false,"ids":[197,45,215,198,94,229]},{"power":1.2,"double":false,"ids":[130,149,149,142,6,149]}],"caps":[18,24,30,38,46,54,62,62,66,70,75,83,88,93,95,100,100]},
