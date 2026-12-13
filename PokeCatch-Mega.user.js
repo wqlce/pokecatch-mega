@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.15.0
+// @version      1.15.1
 // @description  Mega 石收集进度与可选挂机。精英培养页只读试算仓库配队、培养顺序、材料和通关概率。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,12 +13,13 @@
   "use strict";
   // 沿用安装标识、面板入口和配置键，避免升级后出现两个面板或丢失偏好。
   if (window.PCG_MEGA != null) return;
-  const VERSION = '1.15.0';
+  const VERSION = '1.15.1';
   const CFG_KEY = "pcgMegaCfgV1";
   const CAP = 50_000;
   var GAME_BUILDS = {
     '/bundle/app.221fb9ce33.js': 'v0.6.23',
-    '/bundle/app.95e43dca13.js': 'v0.6.231'
+    '/bundle/app.95e43dca13.js': 'v0.6.231',
+    '/bundle/app.5718a4349b.js': 'v0.6.232'
   };
   var KALOS_CHAMPION = 100;
   var SPOT_GAP = 15;
@@ -81,7 +82,7 @@
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
-  // 以下为 0.6.23 / 0.6.231 客户端的章节、路段、图鉴编号和判定条件。
+  // 以下为 0.6.23 / 0.6.231 / 0.6.232 客户端的章节、路段、图鉴编号和判定条件。
 
   const CHAPTERS = [
     {"ch":4,"key":"slowbronite","name":"呆壳兽进化石","where":"关都 · 粉红徽章 · 12-13号道路","when":"rain"},
@@ -703,9 +704,13 @@
     "401": 0,
     "402": 1,
     "412": 0,
+    "413": 1,
     "415": 0,
+    "416": 1,
     "417": 0,
     "420": 1,
+    "421": 1,
+    "424": 1,
     "425": 0,
     "426": 1,
     "427": 0,
@@ -735,6 +740,8 @@
     "702": 2,
     "708": 0,
     "710": 1,
+    "41202": 0,
+    "41302": 1,
     "71001": 1,
     "71002": 1,
     "71003": 1
@@ -764,12 +771,12 @@
     [41,300000,296,180000,304,180000,63,103158,64,36842,74,80000,299,40000,302,40000,303,40000],
     [278,212551,279,75911,263,106275,264,37955,183,99190,184,35425,261,70850,262,25304,265,67308,266,24038,267,4808,276,56680,277,20243,129,42510,130,15182,279,57692,258,33654,259,12019,260,2404],
     [261,283401,262,101215,263,170040,264,60729,183,158704,184,56680,129,68016,130,24291,258,53846,259,19231,260,3846],
-    [263,251525,264,89830,72,100610,73,35932,278,100610,279,35932,129,75457,130,26949,318,75457,319,26949,357,68271,252,35842,253,12801,254,2560,352,51203,349,10070],
+    [263,254083,264,90744,72,101633,73,36298,278,101633,279,36298,129,76225,130,27223,318,76225,319,27223,357,68966,252,36207,253,12931,254,2586,352,51724],
     [84,156037,85,55728,177,130031,178,46440,54,104025,55,37152,203,141176,111,86687,112,30960,74,43344,75,15480,25,47059,127,35294,202,35294,214,35294],
     [41,409357,42,146199,302,222222,303,222222],
     [41,192891,42,68890,296,92587,297,33067,304,73298,305,26178,306,5236,74,61725,75,22045,293,58639,294,20942,295,4188,302,83770,303,83770,307,61725,308,22045,339,38578,340,13778,118,23147,119,8267,257,5236],
-    [315,205511,265,128230,266,45796,267,9159,396,103247,397,36874,417,112097,427,112097,399,68832,400,24583,412,45026,415,37459,420,29986,267,18683,190,11957,214,7473,446,2989],
-    [315,223486,401,112278,402,40099,417,121902,427,121902,268,74852,269,26733,399,74852,400,26733,412,48964,415,40735,420,32609,269,30475,190,13003,214,8127,446,3251],
+    [315,241758,265,138462,266,49451,267,9890,396,121457,397,43378,417,131868,427,131868,399,80972,400,28918,267,21978],
+    [315,261905,401,131579,402,46992,417,142857,427,142857,268,87719,269,31328,399,87719,400,31328,269,35714],
     [427,263158,54,210526,417,210526,25,157895,35,157895],
     [35,221239,427,221239,54,176991,417,176991,25,132743,425,70796],
     [74,89859,75,32092,228,89859,229,32092,434,121951,77,97561,41,59906,42,21395,54,59906,55,21395,75,81301,111,65041,185,65041,203,48780,402,48780,118,23962,119,8558,129,23962,130,8558],
@@ -784,6 +791,15 @@
     [632,362319,74,178255,75,63663,75,201784,324,40134,631,40134,425,24644,426,8801,246,14047,247,5017,248,1003,247,14786,248,5281,532,14786,533,5281,533,20067],
     [327,371394,270,56680,271,20243,271,76923,163,53138,164,18978,43,51366,44,18345,228,43396,229,15498,60,40739,61,14550,61,55288,550,55288,425,26569,426,9489,216,23026,217,8224,217,31250,147,3365,148,1202,149,240,148,3543,149,1265]
   ];
+  // 日常特殊遇敌开启时，替换同编号路段的普通权重。
+  var DAILY_POOLS = {
+    24: [263,251525,264,89830,72,100610,73,35932,278,100610,279,35932,129,75457,130,26949,318,75457,319,26949,357,68271,252,35842,253,12801,254,2560,352,51203,349,10070],
+    28: [315,205511,265,128230,266,45796,267,9159,396,103247,397,36874,417,112097,427,112097,399,68832,400,24583,412,45026,415,37459,420,29986,267,18683,190,11957,214,7473,446,2989],
+    29: [315,223486,401,112278,402,40099,417,121902,427,121902,268,74852,269,26733,399,74852,400,26733,412,48964,415,40735,420,32609,269,30475,190,13003,214,8127,446,3251],
+    30: [427,223674,54,178939,417,178939,25,134204,35,134204,41202,33160,41302,11843,415,27623,416,9865,420,22085,421,7887,265,10522,266,3758,267,752,190,11989,214,7515,446,3042],
+    31: [35,192649,427,192649,54,154119,417,154119,25,115589,425,61648,41202,28561,41302,10200,415,23791,416,8497,420,19022,421,6793,265,9062,266,3236,267,647,190,10326,214,6473,446,2620],
+    32: [74,79682,75,28458,228,79682,229,28458,434,108139,77,86511,41,53121,42,18972,54,53121,55,18972,75,72093,111,57674,185,57674,203,43256,402,43256,412,25020,413,8936,118,21248,119,7589,129,21248,130,7589,415,20877,416,7456,420,16680,421,5957,265,7923,266,2830,267,566,190,6693,424,2390,214,5695,446,2235]
+  };
 
   var RAID_BOSSES = {
     slowbronite: 70801, gyaradosite: 71301, absolite: 73591, abomasite: 74601, pidgeotite: 70181,
@@ -1439,6 +1455,72 @@
     return buff && buff.until > now && !(buff.side === 'from' && save.link?.side === 'to') ? buff.key : '';
   }
 
+  // 神奥甜甜蜜树与丰缘丑丑鱼会改变路段遇敌权重。日期按游戏的巴黎时区计算。
+  const farmDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone:'Europe/Paris', year:'numeric', month:'2-digit', day:'2-digit'
+  });
+  const honeyStart = Date.UTC(2026,10,2) / 86400000;
+  function dayRoll(seed) {
+    const a = Math.imul(seed ^ (seed >>> 16), 0x7feb352d);
+    const b = Math.imul(a ^ (a >>> 15), 0x846ca68b);
+    return ((b ^ (b >>> 16)) >>> 0) / 4294967296;
+  }
+
+  // 只计算轮换表里的位置编号。常规地点每轮洗牌，稀有地点按两组各自插入。
+  function honeyIndex(day) {
+    const offset = day - honeyStart;
+    if (offset < 0) return (Math.imul(day,2654435761) >>> 0) % 14;
+    if (!Number.isSafeInteger(offset) || offset > 36525) return -1;
+    const next = [2,5], visits = [0,0];
+    let batch = [], turn = 0, round = 0, last = -1;
+    for (let i=0; i<=offset; i++) {
+      const slot = next.indexOf(i);
+      if (slot >= 0) {
+        const n = visits[slot]++;
+        last = slot === 0 ? 13 : (n % 2 ? 5 : 1);
+        let gap = 7 + Math.floor(8 * dayRoll(1 + 7919*slot + 104729*n));
+        if (next[1-slot] === i + gap) gap += gap === 14 ? -1 : 1;
+        next[slot] = i + gap;
+        continue;
+      }
+      if (turn === batch.length) {
+        batch = [0,2,3,4,6,7,8,9,10,11,12];
+        for (let j=batch.length-1; j>0; j--) {
+          const pick = Math.floor((j+1)*dayRoll(31337*round + 7*j + 2));
+          [batch[pick],batch[j]] = [batch[j],batch[pick]];
+        }
+        if (batch[0] === last) [batch[0],batch[1]] = [batch[1],batch[0]];
+        turn = 0;
+        round++;
+      }
+      last = batch[turn++];
+    }
+    return last;
+  }
+
+  let farmCalendar;
+  function dailyRoute(ch,now) {
+    if (ch !== 37 && ch !== 49 && ch !== 50 && ch !== 52) return false;
+    if (!Number.isFinite(now)) return false;
+    const minute = Math.floor(now / 60000);
+    if (farmCalendar?.minute !== minute) {
+      const fields = {};
+      for (const p of farmDate.formatToParts(now)) fields[p.type] = p.value;
+      const day = Date.UTC(+fields.year, +fields.month-1, +fields.day) / 86400000;
+      if (farmCalendar?.day !== day) {
+        farmCalendar = {day, honey:honeyIndex(day), fish:(Math.imul(day,0x9e3779b1) >>> 0) % 5};
+      }
+      farmCalendar.minute = minute;
+    }
+    if (ch === 37) return farmCalendar.fish === 0;
+    return farmCalendar.honey === (ch === 49 ? 10 : ch === 50 ? 13 : 7);
+  }
+
+  function encounterPool(index,ch,now) {
+    return DAILY_POOLS[index] && dailyRoute(ch,now) ? DAILY_POOLS[index] : FARM_POOLS[index];
+  }
+
+
   // 按游戏的遇敌权重归一化。树果影响遇敌，不参与进化石掉落或颜色判定。
   function poolChance(pool, family, reg, dex, rarity, mystery) {
     if (!pool) return 0;
@@ -1471,7 +1553,7 @@
     var rare = buffAt(save, 'rare', now), dex = buffAt(save, 'dex', now);
     function expected(rarity, mystery) {
       return place.areas.reduce(function (total, area) {
-        var pool = FARM_POOLS[area[2 + night]];
+        var pool = encounterPool(area[2 + night],ch,now);
         return total + area[1] * poolChance(pool, family, reg, save.dex, rarity, mystery);
       }, 0);
     }
@@ -1513,7 +1595,7 @@
   }
 
   function paceKey(save, tag, ch, phase, now) {
-    return [tag,ch,phase,buffAt(save,'rare',now),buffAt(save,'dex',now)].join(':');
+    return [tag,ch,phase,buffAt(save,'rare',now),buffAt(save,'dex',now),dailyRoute(ch,now) ? 1 : 0].join(':');
   }
 
   function startPace(plan, save) {
@@ -3139,7 +3221,7 @@
           key: name + '/' + t,
           team: team(name),
           side: side(reg),
-          night: o.when ? o.when === 'night' : night,
+          night: o.moon ? true : o.when ? o.when === 'night' : night,
         });
       };
       if (unlocked) {
@@ -4592,8 +4674,12 @@
       if (!s || !seedOf(s)) throw Error('请先进入游戏，再点刷新。');
       const b = bundlePath();
       if (!b) throw Error('游戏正在加载，请稍后刷新。');
-      if (b !== '/bundle/app.' + db.build + '.js')
-        throw Error('客户端版本与精英数据表不匹配，已暂停试算。当前支持 v' + db.version + '。');
+      if (!GAME_BUILDS[b] || !db.builds.some((id) => b === '/bundle/app.' + id + '.js'))
+        throw Error(
+          '客户端版本与精英数据表不匹配，已暂停试算。当前支持 ' +
+            db.builds.map((id) => GAME_BUILDS['/bundle/app.' + id + '.js']).join('、') +
+            '。',
+        );
       const data = engine.read(s, settings),
         owner = fingerprint(seedOf(s));
       const key = fingerprint([VERSION, owner, settings, data]);
@@ -5301,8 +5387,8 @@
           (cacheOK ? '本机快照' : '缓存不可用') +
             ' · ' +
             new Date(savedAt).toLocaleString('zh-CN', { hour12: false }) +
-            ' · v' +
-            db.version,
+            ' · ' +
+            (GAME_BUILDS[bundlePath()] || '未知版本'),
         ) +
         button('start', '按最新存档重算', 'ep-light')
       );
@@ -5467,10 +5553,9 @@
     return { sync };
   })();
 
-  // 0.6.231 数值表。仅物种名、属性、战斗参数与升级条件，无存档和远程依赖。
+  // 0.6.231 / 0.6.232 共用数值表。仅物种名、属性、战斗参数与升级条件，无存档和远程依赖。
   function readEliteData() { return {
-    build: "95e43dca13",
-    version: "0.6.231",
+    builds: ["95e43dca13","5718a4349b"],
     open: "Forêt",
     apart: [[643,[64602]],[644,[64601]]],
     chart: {
