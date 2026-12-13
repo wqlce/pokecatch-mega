@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.15.1
+// @version      1.16.0
 // @description  Mega 石收集进度与可选挂机。精英培养页只读试算仓库配队、培养顺序、材料和通关概率。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识、面板入口和配置键，避免升级后出现两个面板或丢失偏好。
   if (window.PCG_MEGA != null) return;
-  const VERSION = '1.15.1';
+  const VERSION = '1.16.0';
   const CFG_KEY = "pcgMegaCfgV1";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -21,6 +21,386 @@
     '/bundle/app.95e43dca13.js': 'v0.6.231',
     '/bundle/app.5718a4349b.js': 'v0.6.232'
   };
+  // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
+  // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
+  function canonical(text) {
+    const names = new Map(), out = [], stack = [];
+    const token = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[a-zA-Z_$][\w$]*|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|\s+|./gy;
+    const literal = /(?:\\[\s\S]|[^$\x60\\]|\$(?!\{))*(?:\$\{|\x60)/gy;
+    const regex = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[igmsuy]*/gy;
+    let tpl = false, prev = '', depth = 0, i = 0;
+    while (i < text.length) {
+      const re = tpl ? literal : (text[i]==='/' && /^(?:return|=>|[=(!,?:;|&])$/.test(prev) ? regex : token);
+      re.lastIndex = i;
+      const m = re.exec(text);
+      if (!m) throw Error('无法识别代码片段');
+      const w = m[0];
+      i += w.length;
+      if (tpl) {
+        out.push(w);
+        if (w.endsWith('$'+'{')) stack.push(depth++);
+        tpl = false;
+        prev = '';
+        continue;
+      }
+      if (/^\s/.test(w)) continue;
+      if (w==='\x60') tpl = true;
+      if (w==='{') depth++;
+      if (w==='}' && --depth===stack[stack.length-1]) {stack.pop();tpl = true}
+      if (w===';') names.clear();
+      if (w.length<=3 && /^[a-zA-Z_$]/.test(w) &&
+          !/^(?:if|do|for|let|var|new|in|of|try|get|set)$/.test(w) &&
+          !(prev==='.' && text[i-w.length-2]!=='.') &&
+          !(text[i]===':' && (prev==='{' || prev===','))) {
+        if (!names.has(w)) names.set(w,names.size);
+        out.push('~',names.get(w),'~');
+      } else out.push(w);
+      prev = w;
+    }
+    if (tpl || stack.length) throw Error('代码片段不完整');
+    return out.join('');
+  }
+
+
+  function clientSections(source) {
+    const parts = {};
+    function cut(name,start,end,left) {
+      const mark=source.indexOf(start);
+      if(mark<0) return;
+      const i=left ? source.lastIndexOf(left,mark) : mark;
+      const j=source.indexOf(end,mark+start.length);
+      if(i<0 || j<0 || j-i>650000) return;
+      parts[name]=source.slice(i,j);
+    }
+    cut('save','.CONFIG={SAVE_KEY:',',get VERSION');
+    cut('encounters','.ENCOUNTERS=', '.UNOWN=');
+    // 检查散列常量、种子拼接、参数顺序及实际导出的 fixedRoll 绑定。
+    const start = source.indexOf('.SHINY_RATE,');
+    const field = source.indexOf('.trainer?.since',start);
+    const stop = source.indexOf(';function ',field);
+    if (start>=0 && field>start && stop>field && stop-start<2500) {
+      const block = source.slice(start,stop);
+      const roll = block.match(/,([\w$]+)=\([\w$]+,[\w$]+,[\w$]+=0\)=>[\w$]+\(\x60/);
+      const key = source.slice(stop,stop+20000).match(/,fixedRoll:([\w$]+),/);
+      if(roll && key && roll[1]===key[1]) parts.seed=block;
+    }
+    cut('weather',',WEATHER:',',CONDITIONAL_WILD:');
+    cut('clock','.DAYTIME=function()', '.HABITATS=');
+    cut('stones','.MEGA_GEMS=','.FORMS=');
+    cut('drops','.Mega=function()', '.LEAGUE_TEAMS=');
+    cut('raids','.MegaChapters=function()', '.Sfx=');
+    cut('raidConfig',',MEGA_CHAPTER:',',STALL_ROUNDS:');
+    cut('wildRoll','.Mega?.drop(', ';',';');
+    cut('raidRoll','.MegaChapters.won(', ';','if(');
+    cut('spotRoll','.Mega.spot(', ';','.Mega?.spot');
+    cut('take','.Mega?.take?.(', ';',';');
+    cut('evolution','.EVOLUTIONS=', '.MOVES=');
+    cut('forms','.KALOS={megas:', '.CONFIG={SAVE_KEY:');
+    cut('world','.STORY={', '.TASTES=');
+    cut('routes','.HABITATS=', '.STATUS=');
+    cut('tiers',',TIER_MIN:',',CAPTURE_BONUS:');
+    cut('wildConfig',',WILD_EVOLVED_LEVELS:',',GYM_TRAINERS:');
+    cut('daily',',SAFARI_DAYS:',',LEGEND_ZONE:');
+    cut('berry',',ITEM_EVENT_CHANCE:',',UNDERGROUND:');
+    cut('adventure','.LEAGUE_TEAMS=', '.Underground=function()');
+    cut('optimize','.EventTeam=function()', '}(),function(){');
+    for(const screen of ['map','team','adventure'])
+      cut('ui-'+screen,'.Screens.'+screen+'={','}(),','}(),function(){');
+    cut('dex','.POKEDEX=', '.EVOLUTIONS=');
+    cut('moves','.MOVES=', '.ITEM_NAMES=');
+    cut('damage','.TYPE_CHART=', '.I18n=');
+    cut('status','.STATUS=', '.STORY=');
+    cut('levels',',TEAM_SIZE:',',WEATHER:');
+    cut('night',',NIGHT_DAMAGE:',',TIER_MIN:');
+    cut('slots',',TEAM_APART:',',SPEEDS:');
+    cut('exp',',XP_LOW:',',BUDDY_XP_MULT:');
+    cut('combat',',ENEMY_DAMAGE:',',FETE:');
+    cut('boss',',LEGEND_ZONE:',',MEGA_CHAPTER:');
+    cut('round',',STALL_ROUNDS:',',ITEM_EVENT_CHANCE:');
+    cut('rank',',UNDERGROUND:',',STONE_SPENT_MONEY:');
+    cut('candies',',EXP_CANDIES:',',SHOP_QTY:');
+    cut('accuracy',',ACC_CURVE:', '.ITEM_NAMES=Object.assign(');
+    cut('game','.Game={get S()', '.Mega=function()', '}(),function(){');
+    cut('gems','.Underground=function()', '.Events=function()');
+    cut('zones','.LegendZones={', '.Roaming=function()', '}(),function(){');
+    cut('megaRaid','.MegaRaid=function()', '.Noel=function()');
+    // 这些片段单独校验，掉落判定变化不连带停用精英战斗试算。
+    for (const [scope,key] of [['game','seed'],['adventure','wildRoll'],['adventure','raidRoll'],
+        ['adventure','spotRoll'],['adventure','take']]) {
+      if (parts[scope] && parts[key]) parts[scope]=parts[scope].replace(parts[key],()=>';__'+key+'__;');
+    }
+    return parts;
+  }
+
+
+  // 兼容性只保留在当前页面。已验证的快照不发请求。遇到新构建，按功能分别比对。
+  const CHECKSUMS = {
+    "save": [
+      "9039ede6e686768d9ebaeb37"
+    ],
+    "encounters": [
+      "d9fe0c5126471aae457106e8"
+    ],
+    "seed": [
+      "3516c979af120396226405ce"
+    ],
+    "weather": [
+      "bc22545322d210423e533662"
+    ],
+    "clock": [
+      "5811c3b5021e3c0fa28f247d"
+    ],
+    "stones": [
+      "8b0c16c3875255dafcc79f77"
+    ],
+    "drops": [
+      "b45a35e4b6310371d83f7c5f"
+    ],
+    "raids": [
+      "890f376bd642a55b9833c2d3"
+    ],
+    "raidConfig": [
+      "a4fb30cd25422bb4672f25fb"
+    ],
+    "wildRoll": [
+      "6d5e0f66ba0a1efd5c69c86f"
+    ],
+    "raidRoll": [
+      "22e28320b0f7dfd23e605781"
+    ],
+    "spotRoll": [
+      "ebd71c66e6f51139ca004a99"
+    ],
+    "take": [
+      "3dd9686f52092cf0b5b295c9"
+    ],
+    "evolution": [
+      "3c731c271072500c45994076"
+    ],
+    "forms": [
+      "c39288a1b5df20b2ab23fe2d"
+    ],
+    "world": [
+      "3e8dca7465cd041fea6ecc15",
+      "2bb2cf2fac312af7e2bd441b"
+    ],
+    "routes": [
+      "18584505c326b88ad3a963ca"
+    ],
+    "tiers": [
+      "f6667583c8172e213116833a"
+    ],
+    "wildConfig": [
+      "874aecb2d30f8b8693f1a7e6"
+    ],
+    "daily": [
+      "6ed64ea65e6626e2129272ff"
+    ],
+    "berry": [
+      "e9645a72af7e231c6dc83038"
+    ],
+    "adventure": [
+      "3aabe0950d5adfcaa76b56b2",
+      "77b47adacbc90ada4b07d1d2"
+    ],
+    "optimize": [
+      "73f54ee51163369f3a8529d7",
+      "692f6ca83a82801f1adbd2ba"
+    ],
+    "ui-map": [
+      "b0c097b7d4c72e36a7df0ad4"
+    ],
+    "ui-team": [
+      "07ba0089cfd8bf527aea6776"
+    ],
+    "ui-adventure": [
+      "0454a14f5619d03f669b5c6d"
+    ],
+    "dex": [
+      "87bed544e65a8da5a870954a"
+    ],
+    "moves": [
+      "b57b9c1e72b4f7e917fea6b8"
+    ],
+    "damage": [
+      "f1fc890f15bf29f436496271"
+    ],
+    "status": [
+      "6116d8826f65c690bf67b03c"
+    ],
+    "levels": [
+      "7eada13da459c4c894ec184c"
+    ],
+    "night": [
+      "39a833435a6c024c79e3c283"
+    ],
+    "slots": [
+      "e56a6afc435dc1cdff6a7012"
+    ],
+    "exp": [
+      "d082d816a3dcbcd2835b9f05"
+    ],
+    "combat": [
+      "e5bfa06f699371f496d02fc2"
+    ],
+    "boss": [
+      "f07f4a9a9a52b73565fccc40"
+    ],
+    "round": [
+      "2fe1847162a2a0976252fde8"
+    ],
+    "rank": [
+      "2c33e43b25ae1727e8d8d9cb"
+    ],
+    "candies": [
+      "a701f3447f6c9b0aa4348311"
+    ],
+    "accuracy": [
+      "d781d104da8dba60fae51697"
+    ],
+    "game": [
+      "933a9928f0f99a5789847c81",
+      "24f827743367a34b8aee30df"
+    ],
+    "gems": [
+      "ab2a9084ac73e5a54edae3f0"
+    ],
+    "zones": [
+      "9b20d3c2e182f798bcd32164"
+    ],
+    "megaRaid": [
+      "6eac4f994d91580e69e085d9"
+    ]
+  };
+  const CHECK_GROUPS = {
+    prediction:'save seed weather clock stones drops raids raidConfig wildRoll raidRoll spotRoll take',
+    shared:'evolution forms world adventure game',
+    auto:'encounters routes tiers wildConfig daily berry optimize ui-map ui-team ui-adventure',
+    elite:'save weather clock dex moves damage status levels night slots exp combat boss round rank candies accuracy gems zones megaRaid'
+  };
+  const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>[
+    path,{path,label,mode:'known',prediction:true,auto:true,elite:["95e43dca13","5718a4349b"].includes(path.split('.')[1])}
+  ]));
+  const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,auto:false,elite:false};
+  let pendingClient = null;
+
+  async function checksum(bytes) {
+    const buffer = await window.crypto.subtle.digest('SHA-256',bytes);
+    return Array.from(new Uint8Array(buffer), b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  async function inspectClient(bytes,id) {
+    if (!bytes.byteLength || bytes.byteLength>12582912 || !(await checksum(bytes)).startsWith(id))
+      throw Error('构建文件不匹配');
+    const code = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set();
+    for (const name of Object.keys(CHECKSUMS)) {
+      try {
+        const text = parts[name];
+        if (!text || !CHECKSUMS[name].includes((await checksum(encoder.encode(canonical(text)))).slice(0,24))) bad.add(name);
+      } catch { bad.add(name); }
+    }
+    const passes = key=>CHECK_GROUPS[key].split(' ').every(k=>CHECKSUMS[k] && !bad.has(k));
+    const prediction = passes('prediction');
+    const auto = prediction && passes('shared') && passes('auto');
+    const elite = passes('shared') && passes('elite');
+    const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
+    return {label:version?'v'+version:id,mode:'checked',prediction,auto,elite,changed:[...bad]};
+  }
+
+  async function probeClient(record) {
+    let timeout, result;
+    try {
+      const ctl = new AbortController();
+      record.cancel = ()=>ctl.abort();
+      timeout=window.setTimeout(record.cancel,15000);
+      const response=await window.fetch(record.path,{
+        method:'GET',mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
+        cache:record.tries===1?'force-cache':'reload',signal:ctl.signal
+      });
+      if (!response.ok || response.redirected || +response.headers.get('content-length')>12582912)
+        throw Error('构建文件不可用');
+      const bytes=await response.arrayBuffer();
+      if (record!==pendingClient) return;
+      result=await inspectClient(bytes,record.path.split('.')[1]);
+    } catch {
+      result={mode:'failed',retryAt:record.tries<3 ? Date.now()+[0,10000,60000][record.tries] : Infinity};
+    } finally {
+      if (timeout) window.clearTimeout(timeout);
+      delete record.cancel;
+    }
+    if(record!==pendingClient || record.path!==bundlePath()) {
+      if(record===pendingClient) pendingClient=null;
+      return;
+    }
+    Object.assign(record,result);
+    CACHE.bundle='';
+    if(!CFG.auto) checkRestore=true;
+    if(result.auto && CFG.auto) AUTO.message='';
+    updatePanel();
+  }
+
+  function clientFor(path,retry=false) {
+    if(pendingClient && pendingClient.path!==path) {
+      pendingClient.cancel?.();
+      pendingClient=null;
+    }
+    if(!path) return WAIT_CLIENT;
+    if(VERIFIED[path]) return VERIFIED[path];
+    const previous=pendingClient;
+    if(previous && !(previous.mode==='failed' && (retry || Date.now()>=previous.retryAt)))return previous;
+    const record={...WAIT_CLIENT,path,label:path.split('.')[1],mode:'checking',tries:(previous?.tries||0)+1};
+    pendingClient=record;
+    if(!/^\/bundle\/app\.[a-f0-9]{10}\.js$/.test(path) || window.location?.origin!=='https://pokecatch-online.app' ||
+       !window.fetch || !window.crypto?.subtle || bundlePath()!==path) {
+      record.mode='unavailable';
+    } else {
+      // 等当前渲染结束再校验。同一构建在校验期间只会触发一次请求。
+      Promise.resolve().then(()=>{if(pendingClient===record)probeClient(record)});
+    }
+    return record;
+  }
+
+  function checkMessage(c,feature) {
+    if(c.mode==='waiting')return '等待游戏载入';
+    if(c.mode==='checking')return feature==='elite'?'正在校验新版本，暂停试算':'正在校验新版本，通过后自动恢复';
+    if(c.mode==='failed')return feature==='elite'?'版本校验失败，已暂停试算。点刷新重试':'版本校验失败，已暂停。点刷新重试';
+    if(c.mode==='unavailable')return '当前游戏构建尚未校验，已暂停试算与挂机。请刷新游戏或更新脚本';
+    if(c.problem)return c.problem;
+    if(feature==='elite')return '精英规则未通过校验，已暂停试算，请更新脚本';
+    if(!c.prediction)return '预测规则未通过校验，预测与挂机暂停，请更新脚本';
+    return '挂机规则未通过校验，自动操作暂停，请更新脚本';
+  }
+
+  function checkSummary(c) {
+    if (c.mode!=='checked') return '';
+    const list=[['prediction','预测'],['auto','挂机'],['elite','精英']];
+    return list.map(([k,title])=>title+(c[k]?'✓':'暂停')).join(' · ');
+  }
+  function canOperate(path,save) {
+    const c=clientFor(path);
+    if(!c.auto) return false;
+    if(c.mode==='known')return true;
+    return clientState(path,save).auto;
+  }
+  function clientState(path,save) {
+    const c=clientFor(path);
+    if(c.mode!=='checked'||!save)return c;
+    const dict=x=>x && typeof x==='object'&&!Array.isArray(x);
+    const m=save.mega;
+    const storage=!!seedOf(save) && dict(save.adv) && Number.isInteger(save.adv.unlocked);
+    const roster=storage && Array.isArray(save.mons) && Array.isArray(save.team);
+    const validMega=storage && dict(m) && dict(m.g) && dict(m.s) && ['r','n','q'].every(k=>m[k]===undefined||dict(m[k]));
+    const prediction=c.prediction && validMega;
+    const elite=c.elite && roster && dict(save.dex);
+    const auto=!!(c.auto && prediction && roster && Array.isArray(save.adv.nodes) && validLoops(save.adv.loops) &&
+      document.querySelector('#screen-adventure') && document.querySelector('#screen-map #map-root') &&
+      document.querySelector('#chapter-btn') && document.querySelector('#screen-team #pc-grid') &&
+      document.querySelector('#modal-root'));
+    const problem=!validMega ? '存档字段不匹配，已暂停预测和挂机' : c.auto&&!auto ? '等待队伍、地图和循环数据就绪' : '';
+    return {...c,prediction,elite,auto,problem};
+  }
+
+
   var KALOS_CHAMPION = 100;
   var SPOT_GAP = 15;
   var RAID_SLOT_MS = 60 * 60 * 1000;
@@ -409,8 +789,8 @@
     const flags = key => ({ownN:ownedTbl(mega.g,key),ownS:ownedTbl(mega.s,key)});
     const unlocked = clearedKalos(adv);
     const route = activeRoute(adv);
-    const problem = GAME_BUILDS[bundle] ? (seed ? '' : '存档缺少训练家创建时间或 ID') :
-      (bundle ? '当前游戏构建尚未校验（' + bundle.split('.')[1] + '），预测与挂机暂停，请更新脚本' : '等待游戏载入');
+    const client=clientState(bundle,save);
+    const problem = client.prediction ? (seed ? '' : '存档缺少训练家创建时间或 ID') : checkMessage(client,'prediction');
     const gate = problem || (unlocked ? '' : '通关卡洛斯联盟后解锁');
     const invalid = (cnt,unit) => gate || (cnt === null ? unit+'计数异常' : '');
     const at = [route.region,route.name].join(':');
@@ -456,7 +836,7 @@
       const {ownN,ownS} = flags(key);
       const cnt = counter(mega.q,key);
       const why = invalid(cnt,'隐藏点判定');
-      const pending = GAME_BUILDS[bundle] ? spotPending(mega,key) : null;
+      const pending = client.prediction ? spotPending(mega,key) : null;
       const hints = [];
       if (pending != null) hints.push('返回指定路段拾取，当前隐藏点不会继续判定');
       else if (!ownN || !ownS) {
@@ -1177,6 +1557,7 @@
   }
 
   function gameClick(node) {
+    if (!clientFor(bundlePath()).auto) return false;
     if (!node || node.disabled || node.getAttribute('aria-disabled') === 'true') return false;
     node.click();
     return true;
@@ -1197,7 +1578,7 @@
   function stopAuto() {
     TEAM_UI.retry = 0;
     var save = readSnapshot().save;
-    var same = save && seedOf(save) && CFG.autoOwner === loopKey(save) && GAME_BUILDS[bundlePath()];
+    var same = save && seedOf(save) && CFG.autoOwner === loopKey(save) && canOperate(bundlePath(),save);
     if (same && hasControl(Date.now())) {
       recordStones(save,Date.now());
       summarizeTarget(Date.now());
@@ -1390,7 +1771,7 @@
       }
     } catch (err) { loopStatus('无法读取原循环备份'); releaseControl(); return; }
     var adv = save.adv || {};
-    if (!GAME_BUILDS[bundle] || (!classicAdventure() && !document.querySelector('#screen-map.active') && !teamPage(save)) ||
+    if (!canOperate(bundle,save) || (!classicAdventure() && !document.querySelector('#screen-map.active') && !teamPage(save)) ||
         adv.pending || adv.tower || adv.event || adv.league || (adv.zone && !adv.zone.mch) ||
         document.querySelector('#modal-root.open,#evt-pick.open') || now < AUTO.manualUntil) {
       loopStatus('原循环待恢复 · 请回到冒险或地图页并关闭弹窗');
@@ -1754,6 +2135,7 @@
   }
 
   function inputTeamSearch(value) {
+    if (!clientFor(bundlePath()).auto) return false;
     var input = document.querySelector('#screen-team.active #pc-search');
     if (!input) return false;
     input.value = value;
@@ -1775,6 +2157,7 @@
     return false;
   }
   function dragMember(from,to,destination) {
+    if (!clientFor(bundlePath()).auto) return false;
     if (!from || !to || !window.PointerEvent || document.body.classList.contains('mon-sorting')) return false;
     var a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
     if (!a.width || !a.height || !b.width || !b.height) return false;
@@ -2204,7 +2587,7 @@
   }
 
   function runAuto(snapshot, bundle, scene, hour, now) {
-    if (!CFG.auto || now < AUTO.retryAt) return;
+    if (!CFG.auto || now < AUTO.retryAt || !canOperate(bundle,snapshot.save)) return;
     var save = snapshot.save;
     var profile = seedOf(save);
     if (AUTO.profile !== profile || AUTO.schedule !== hour) {
@@ -2575,7 +2958,7 @@
     if (act === 'spot') {
       var target = t.dataset.spot;
       var live = readSnapshot().save;
-      if (!live || !seedOf(live) || !GAME_BUILDS[bundlePath()] || !clearedKalos(live.adv || {}) ||
+      if (!live || !seedOf(live) || !canOperate(bundlePath(),live) || !clearedKalos(live.adv || {}) ||
           !SPOTS.some(function (sp) { return sp.key === target; })) return;
       if (CFG.auto && CFG.autoOwner !== loopKey(live)) {
         setAutoStatus('请先关闭原账号的挂机，再为当前训练家选队');
@@ -2622,6 +3005,7 @@
       return;
     }
     if (act === 'auto') {
+      if (!CFG.auto && !canOperate(bundlePath(),readSnapshot().save)) return;
       applyConfig({ auto: !CFG.auto });
       saveCfg(true);
       render();
@@ -2638,7 +3022,7 @@
       AUTO.fruitNote = '';
       saveCfg(); render(true);
     }
-    else if (act === 'refresh') render(true);
+    else if (act === 'refresh') { clientFor(bundlePath(),true); render(true); }
     else if (act === 'close' || act === 'min') {
       if (act === 'min') CFG.folded = !CFG.folded;
       else CFG.hud = false;
@@ -2833,7 +3217,7 @@
     snapshot ??= readSnapshot();
     bundle ??= bundlePath();
     hour ??= raidHour(Date.now());
-    if (scene === undefined) scene = GAME_BUILDS[bundle] ? sceneConditions() : null;
+    if (scene === undefined) scene = clientFor(bundle).prediction ? sceneConditions() : null;
     const {save,raw} = snapshot;
     loadJournal(save && seedOf(save) ? loopKey(save) : '');
     if (!save) {
@@ -2847,9 +3231,15 @@
     const phase = phaseForFarming(now,scene);
     for (const record of rows.wild) record.hint = encounterHint(record,save,phase,now);
     const {problem,unlocked} = rows.progress;
-    const notice = problem || ('游戏 '+GAME_BUILDS[bundle]+' · '+(unlocked ? '已通关卡洛斯联盟' : '卡洛斯联盟尚未通关'));
-    const warning = problem || !unlocked ? '<div class="warn">'+notice+'</div>' : '';
-    drawPanel(warning+panelSections(rows),notice);
+    const c=clientState(bundle,save), summary=checkSummary(c);
+    const notice = problem || ('游戏 '+c.label+' · '+(unlocked ? '已通关卡洛斯联盟' : '卡洛斯联盟尚未通关'));
+    const warning = problem || !unlocked || !c.auto ? '<div class="warn">'+(problem || (!unlocked?notice:checkMessage(c,'auto')))+'</div>' : '';
+    const info=summary?'<div class="mmeta" data-build-check>兼容检查 · '+summary+'</div>':'';
+    drawPanel(info+warning+panelSections(rows),notice+(summary?' · '+summary:''));
+    for(const btn of bodyEl.querySelectorAll('[data-act="auto"],[data-act="spot"]')) {
+      btn.disabled=!c.auto && !(CFG.auto && btn.dataset.act==='auto');
+      if(btn.disabled && btn.dataset.act==='auto')btn.textContent=c.mode==='checking'?'校验中…':'挂机暂停';
+    }
     loopStatus(LOOP.message);
     setAutoStatus(AUTO.message || (CFG.auto ? '团战优先，空档按野外剩余次数选择' : ''));
     showStats();
@@ -2886,7 +3276,10 @@
     if (!panelVisible && !CFG.auto && !LOOP.pending && !checkRestore) return;
     var snapshot = readSnapshot();
     var bundle = bundlePath();
-    var scene = GAME_BUILDS[bundle] ? sceneConditions() : null;
+    var client = clientState(bundle,snapshot.save);
+    var scene = client.prediction ? sceneConditions() : null;
+    var stamp = [bundle,client.mode,client.prediction,client.auto,client.elite].join(':');
+    if (CACHE.stamp !== stamp) { CACHE.bundle=''; CACHE.stamp=stamp; }
     var now = Date.now(), hour = raidHour(now);
     var stored = readCfg();
     if (CFG.auto && stored?.auto && stored.autoOwner === CFG.autoOwner) {
@@ -2906,7 +3299,7 @@
     }
     if (CFG.auto) {
       var save = snapshot.save;
-      if (!stored || !save || !seedOf(save) || !GAME_BUILDS[bundle] || CFG.autoOwner !== loopKey(save)) {
+      if (!stored || !save || !seedOf(save) || !client.auto || CFG.autoOwner !== loopKey(save)) {
         releaseControl();
         resetTracking('');
         showStats();
@@ -2917,7 +3310,7 @@
         LOOP.pending = false;
         loopStatus('');
         setAutoStatus(!stored ? '读取挂机设置失败，已暂停' : !bundle ? '等待游戏加载' :
-          !GAME_BUILDS[bundle] ? '游戏已更新，自动挂机暂停' :
+          !client.auto ? checkMessage(client,'auto') :
           !save || !seedOf(save) ? '等待读取训练家存档' :
           '训练家已切换，挂机暂停。要改绑当前账号，请关闭后重新开启');
         return;
@@ -4674,15 +5067,14 @@
       if (!s || !seedOf(s)) throw Error('请先进入游戏，再点刷新。');
       const b = bundlePath();
       if (!b) throw Error('游戏正在加载，请稍后刷新。');
-      if (!GAME_BUILDS[b] || !db.builds.some((id) => b === '/bundle/app.' + id + '.js'))
+      const c = clientState(b, s);
+      if (!c.elite)
         throw Error(
-          '客户端版本与精英数据表不匹配，已暂停试算。当前支持 ' +
-            db.builds.map((id) => GAME_BUILDS['/bundle/app.' + id + '.js']).join('、') +
-            '。',
+          c.mode === 'checked' && clientFor(b).elite ? '队伍或图鉴数据不完整，已暂停试算' : checkMessage(c, 'elite'),
         );
       const data = engine.read(s, settings),
         owner = fingerprint(seedOf(s));
-      const key = fingerprint([VERSION, owner, settings, data]);
+      const key = fingerprint([VERSION, b, owner, settings, data]);
       return { data, owner, key };
     }
     function pull(restore) {
@@ -5388,7 +5780,7 @@
             ' · ' +
             new Date(savedAt).toLocaleString('zh-CN', { hour12: false }) +
             ' · ' +
-            (GAME_BUILDS[bundlePath()] || '未知版本'),
+            clientFor(bundlePath()).label,
         ) +
         button('start', '按最新存档重算', 'ep-light')
       );
@@ -5430,7 +5822,10 @@
         stop();
         paint();
       }
-      if (k === 'refresh') update();
+      if (k === 'refresh') {
+        clientFor(bundlePath(), true);
+        update();
+      }
       if (k === 'adjust') {
         report = null;
         problem = '';
@@ -5494,13 +5889,17 @@
       if (open && root.querySelector('details')) root.querySelector('details').open = true;
       root.querySelector('[data-key="' + k + '"]')?.focus({ preventScroll: true });
     }
+    let lastCheck = '';
     function sync() {
       const here = sr.querySelector('.ep');
       const show = VIEW.page === 'elite' && !CFG.folded && CFG.hud;
       bodyEl.hidden = CFG.folded || VIEW.page === 'elite';
       here.hidden = !show;
       if (!show) return;
+      const status = clientFor(bundlePath());
+      const checkKey = status.path + '|' + status.mode;
       if (root !== here) {
+        lastCheck = checkKey;
         root = here;
         if (!db) {
           db = readEliteData();
@@ -5518,6 +5917,12 @@
         root.addEventListener('keydown', (e) => e.stopPropagation());
         if (!loading && !report) update();
         else paint();
+        return;
+      }
+      if (lastCheck !== checkKey) {
+        lastCheck = checkKey;
+        stop();
+        update();
         return;
       }
       if (Date.now() - checkedAt < 3500) return;
@@ -5555,7 +5960,6 @@
 
   // 0.6.231 / 0.6.232 共用数值表。仅物种名、属性、战斗参数与升级条件，无存档和远程依赖。
   function readEliteData() { return {
-    builds: ["95e43dca13","5718a4349b"],
     open: "Forêt",
     apart: [[643,[64602]],[644,[64601]]],
     chart: {
@@ -8452,9 +8856,13 @@
       const snapshot = readSnapshot();
       if (!snapshot.save) return null;
       const path = bundlePath();
-      return buildRows(snapshot.save,path,GAME_BUILDS[path] ? sceneConditions() : null);
+      return buildRows(snapshot.save,path,clientFor(path).prediction ? sceneConditions() : null);
     },
-    refresh() { render(true); return true; },
+    compatibility() {
+      const c=clientState(bundlePath(),readSnapshot().save);
+      return {build:c.path?.split('.')[1]||'',mode:c.mode,prediction:c.prediction,auto:c.auto,elite:c.elite,changed:[...(c.changed||[])]};
+    },
+    refresh() { clientFor(bundlePath(),true); render(true); return true; },
     config(patch) {
       if (patch) {
         applyConfig(patch);
