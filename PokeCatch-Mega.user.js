@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.16.0
-// @description  Mega 石收集进度与可选挂机。精英培养页只读试算仓库配队、培养顺序、材料和通关概率。
+// @version      1.17.0
+// @description  Mega 石收集进度与可选挂机。精英培养支持存档试算、全图鉴选材、资源预算和精英换人。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
 // @grant        GM_getValue
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识、面板入口和配置键，避免升级后出现两个面板或丢失偏好。
   if (window.PCG_MEGA != null) return;
-  const VERSION = '1.16.0';
+  const VERSION = '1.17.0';
   const CFG_KEY = "pcgMegaCfgV1";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -3511,6 +3511,45 @@
     .ep-filters button[data-id=future]{border:1px solid #6d5c90}
     .ep .ep-title+span{font-variant-numeric:tabular-nums;text-align:right}
     @media(max-width:350px){.ep-filters button{padding-inline:1px}.ep-dex{font-size:12px}}
+
+    .rd-switch{background:#27233c;margin-bottom:5px}
+    .rd-switch button[aria-pressed=true]{background:#3d645f;color:#eefff8}
+    .rd-nav button{color:#eeeafa;font-size:14px}
+    .rd-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+    .rd-head>div{min-width:0}
+    .rd-head b{display:block;font-size:15px}
+    .rd-head small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+    .rd-head label{min-width:0;max-width:45%;flex:none}
+    .rd-head label span{display:none}
+    .rd-head select{min-width:0;font-size:13px}
+    .rd-farm{border-top:1px solid #91ddc125;color:#9df1d2;padding-top:7px;margin-bottom:0}
+    .rd-heading{font-size:14px;font-weight:700;display:flex;justify-content:space-between;gap:6px;padding:4px 3px 9px;align-items:center}
+    .rd-heading span,.rd-badge{color:#cfc6e5;font-weight:500;font-size:12px}
+    .rd-badge{background:#ffffff0a;border-radius:8px;min-width:0;max-width:35%;padding:5px 7px;line-height:1.4;text-align:center}
+    .ep [data-goal] .ep-order{background:#41385c;color:#e1d7ff}
+    .ep [data-goal][open] .ep-order{background:#a6f2d8;color:#143637}
+    .ep .rd-head label select:focus-visible{outline:2px solid #a6f2d8}
+    .ep .rd-head .ep-order{flex:none}
+    @media(max-width:350px){.rd-head b{font-size:14px}.rd-nav button{font-size:13px}.rd-head label{max-width:43%}.rd-head select{padding-inline:3px}.rd-badge{padding:4px}.ep .ep-box summary{font-size:13px}}
+
+    .ep .rd-find{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+    .ep .rd-find>input{width:100%;min-width:0;height:44px;border:1px solid #5c5277;background:#29243d;color:#fff;font:inherit;font-size:16px;border-radius:10px;padding:0 9px}
+    .ep .rd-find>input::placeholder{font-size:13px;color:#b9b1d3}
+    .ep .rd-find>button{background:#322d49;min-height:44px;color:#ede5ff}
+    .ep .ep-fields label{min-width:0}
+    .ep [data-rd-list]>.ep-pair{min-height:32px;padding:0 4px}
+    .ep [data-candidate] .ep-order{width:auto;min-width:28px;padding:0 4px}
+    .ep details[data-goal],.ep details[data-candidate]{scroll-margin-top:6px}
+    .rd-team>div.rd-enter{background:#254141;border:1px solid #386662;color:#a0f0d5}
+    .ep .rd-team>div.rd-enter small{color:#b3d8c7}
+    .ep .rd-headline{flex-wrap:wrap}
+    .ep .rd-headline>div:last-child b{white-space:nowrap;font-size:15px}
+    .ep .rd-test{background:#2d2545;border-color:#635081}
+    .ep .rd-test .ep-quiet{color:#e0d6ff;background:#493d67}
+    .ep .rd-options{margin-top:0}
+    .ep .rd-options select{font-size:13px}
+    .ep .ep-card .ep-note:last-child{margin-bottom:0}
+    .ep .rd-stone{background:#292944;border-left:3px solid #9b8fc4;padding:8px 10px;border-radius:5px;color:#e1daf7}
   `;
   function createPlanner(D) {
     'use strict';
@@ -3659,6 +3698,7 @@
         others,
         bonus,
         dex,
+        unlock,
         shinyIds: [...spark].filter(Number.isInteger),
         shop,
         unlocked,
@@ -4113,7 +4153,7 @@
       }
       return { simulate, stages, pair, ally, compare, previewDuel };
     }
-    api.sim = (p, f, team, n) => makeArena(p, f).simulate(team, n);
+    api.sim = (p, f, team, n, seed = 0) => makeArena(p, f).simulate(team, n, seed);
     function debit(wallet, bill) {
       const b = { ...wallet };
       for (const k in bill) {
@@ -4239,25 +4279,27 @@
         p.others.some(([i, s, g]) => i === id && s === m.sh && g === m.side);
       for (const v of variants) {
         if (v.path.length >= 3) continue;
-        const add = (id, key, level, kind) => {
+        const add = (id, key, level, kind, party) => {
           if (owns(id) || (key && (v.bill[key] || 0) >= (p.wallet[key] || 0))) return;
           const bill = { ...v.bill };
           if (key) addCost(bill, key, 1);
           variants.push({
             m: { ...v.m, id, lv: Math.max(v.m.lv, level || 1) },
             bill,
-            path: [...v.path, { id, key, level, kind }],
+            path: [...v.path, { id, key, level, kind, party }],
           });
         };
         const lines = D.evo[v.m.id] || [];
-        // Omit ambiguous branches, weather, gesture and party requirements.
+        // 不假设天气、手势或多分支进化。需要同队的进化，先核实伙伴和升级空间。
         if (!m.r)
           for (const e of lines) {
-            if (e.flip || e.wx || e.party || (e.time && (e.time === 'night') !== p.night)) continue;
+            if (e.party && (v.m.lv >= v.m.cap || !p.mons.some((x) => x.id === e.party && x.side === v.m.side)))
+              continue;
+            if (e.flip || e.wx || (e.time && (e.time === 'night') !== p.night)) continue;
             if ((e.lv && lines.filter((a) => a.lv).length !== 1) || (e.need && p.link && p.link.side !== m.side))
               continue;
             if ([265, 236, 290, 677, 664, 665, 412, 41201, 41202].includes(v.m.id)) continue;
-            add(e.id, e.need, e.lv, 'evo');
+            add(e.id, e.need, e.party ? Math.max(e.lv || 1, v.m.lv + 1) : e.lv, 'evo', e.party);
           }
         for (const [key, o] of Object.entries(D.stones)) {
           if (v.m.id !== o.base || (p.link && (p.link.to === o.reg) !== (m.side === 'to'))) continue;
@@ -4272,7 +4314,9 @@
       const max = opt.rank === false ? m.r : Math.min(5, Math.max(m.r, opt.rankLimit ?? 5));
       for (const variant of changes(p, m, opt)) {
         const v = variant.m;
-        for (let r = m.r; r <= max; r++) {
+        // 升阶会锁定常规进化。长期计划保留这些分支，Mega 另算，可保留阶数。
+        const protect = opt.mode === 'long' && !m.r && D.evo[v.id]?.length;
+        for (let r = m.r; r <= (protect ? 0 : max); r++) {
           if (r === m.r && opt.stock && m.lv < m.cap) {
             let lo = m.lv + 1,
               hi = m.cap,
@@ -4512,6 +4556,10 @@
         ...ordered.slice(0, q.short),
         ...(prefer ? ordered.filter((v) => v.a.to.sh).slice(0, q.try + 1) : []),
       ]);
+      if (options.mode === 'long' && options.road !== false && options.merit) {
+        const priority = ordered.filter((c) => longMerit(c.a.to, options) >= 0.8 && !selections.includes(c));
+        if (priority.length) selections.push(priority[0]);
+      }
       const ids = new Set(selections.map((c) => c.a.from.u));
       for (const o of top.sort(byVal)) {
         if (selections.length >= q.short * 1.7) break;
@@ -4534,6 +4582,7 @@
         ...results.slice(0, q.try + 1),
         ...results.filter((x) => inTeam.has(x.a.from.u)).slice(0, q.try),
         ...(prefer ? results.filter((x) => x.a.to.sh).slice(0, q.try) : []),
+        ...results.filter((x) => longMerit(x.a.to, options) >= 0.8).slice(0, 1),
       ]);
       const checked = [];
       for (const { a, peak, sim } of finals) {
@@ -4641,6 +4690,9 @@
         futureWins,
       };
     }
+    function longMerit(m, opt) {
+      return opt.mode === 'long' && opt.road !== false && opt.merit ? opt.merit[m.id] || 0 : 0;
+    }
     function orderedIdeas(ideas, opt) {
       ideas.sort((a, b) => b.value - a.value || a.action.weight - b.action.weight);
       const first = ideas[0];
@@ -4650,6 +4702,34 @@
           (x) => x.action.to.sh && x.value >= first.value * 0.85 && x.wins >= first.wins,
         );
         if (favorite > 0) ideas.unshift(...ideas.splice(favorite, 1));
+      }
+      // 只在相近的可行方案中排序，不把全图鉴胜率叠加到实际试算中。
+      const lead = ideas[0];
+      if (
+        opt.mode === 'long' &&
+        opt.road !== false &&
+        opt.merit &&
+        lead?.value > 0 &&
+        lead.value >= first.value * 0.9
+      ) {
+        let pick = 0,
+          score = -Infinity;
+        for (const [i, x] of ideas.entries()) {
+          if (
+            x.value < first.value * 0.9 ||
+            x.wins < lead.wins ||
+            x.gained.length < lead.gained.length ||
+            x.futureWins < lead.futureWins ||
+            (opt.shiny === 'prefer' && lead.action.to.sh && !x.action.to.sh)
+          )
+            continue;
+          const adjusted = x.value * (1 + 0.12 * longMerit(x.action.to, opt));
+          if (adjusted > score) {
+            pick = i;
+            score = adjusted;
+          }
+        }
+        if (pick > 0) ideas.unshift(...ideas.splice(pick, 1));
       }
       return ideas;
     }
@@ -4892,6 +4972,281 @@
     return api;
   }
 
+  // 全图鉴的参考阵容独立于存档。每项轮换形态先在所属挑战内平均，再对各挑战等权汇总。
+  function createRoadmap(D, data, engine) {
+    const { book, hints, teams, runs, tested } = data;
+    const names = (id) => D.mons[id].name;
+    const slot = (id) =>
+      D.mons[id].lg ? (D.mons[id].sp === 'mega' ? 'dual' : 'legend') : D.mons[id].sp === 'mega' ? 'mega' : 'regular';
+    const flags = { regular: '常规', legend: '传说', mega: 'Mega', dual: '双占位' };
+    const label = (id) => (typeof id === 'number' ? names(id) : engine.label[id] + '联盟');
+    const titles = [...new Set(runs.map((r) => r[0]))].map(label);
+    // 编号、日夜平均、Ⅲ阶、非异色、精英、联盟、提高至少20点的关数、是否复测、优势对局。
+    const list = data.candidates.map(([id, score, early, plain, zone, league, ahead, reviewed, ...best]) => {
+      const m = D.mons[id],
+        tier = Number(m.rank[0].split(':')[1]);
+      return {
+        id,
+        name: m.name,
+        score,
+        early,
+        plain,
+        zone,
+        league,
+        ahead,
+        reviewed,
+        best: best.map((i) => titles[i]),
+        slot: slot(id),
+        tier,
+      };
+    });
+    const byId = new Map(list.map((x) => [x.id, x]));
+    const fights = runs.map(([id, foe, ...values]) => {
+      const z = D.zones.find((x) => x.id === id);
+      return {
+        id,
+        foe,
+        title: label(foe || id),
+        reg: z?.reg || id,
+        when: z?.moon ? 'night' : z?.when,
+        moon: z?.moon,
+        mega: z?.mega,
+        values,
+      };
+    });
+    function match(f, count, night) {
+      const n = f.foe ? 300 : 164,
+        i = ((night ? book.length - 5 : 0) + count - 6) * 2;
+      return { team: teams[f.values[i]], win: f.values[i + 1] / n, n };
+    }
+    function summary(count) {
+      const by = new Map();
+      for (const f of fights) {
+        const prior = by.get(f.id) || [];
+        for (const night of [false, true]) prior.push(match(f, count, night).win);
+        by.set(f.id, prior);
+      }
+      const mean = (xs) => xs.reduce((s, x) => s + x, 0) / xs.length;
+      const rates = [...by.values()].map(mean);
+      return { avg: mean(rates) * 100, total: rates.length, high: rates.filter((x) => x >= 0.8).length };
+    }
+    // 只追溯游戏允许的进化边。共享图鉴编号的形态（例如两种酋雷姆）并不等于可以互转。
+    const prev = new Map(),
+      ancestry = new Map();
+    function edge(from, to, step) {
+      const a = prev.get(to) || [];
+      a.push({ from, ...step });
+      prev.set(to, a);
+    }
+    for (const [from, ls] of Object.entries(D.evo)) for (const step of ls) edge(+from, step.id, step);
+    for (const [key, o] of Object.entries(D.stones)) edge(o.base, o.id, { id: o.id, mega: key, reg: o.reg });
+    function paths(id) {
+      if (ancestry.has(id)) return ancestry.get(id);
+      const map = new Map([[id, []]]);
+      for (const [to, steps] of map)
+        for (const step of prev.get(to) || []) if (!map.has(step.from)) map.set(step.from, [step, ...steps]);
+      ancestry.set(id, map);
+      return map;
+    }
+    function inspect(id, p) {
+      const links = paths(id);
+      let shiny = null,
+        normal = null,
+        locked = null;
+      const better = (m, x) =>
+        !x ||
+        links.get(m.id).length < links.get(x.id).length ||
+        (links.get(m.id).length === links.get(x.id).length && (m.r > x.r || (m.r === x.r && m.lv > x.lv)));
+      for (const m of p.mons) {
+        const route = links.get(m.id);
+        if (!route) continue;
+        if (m.r && route.some((step) => !step.mega)) {
+          if (m.sh && better(m, locked)) locked = m;
+          continue;
+        }
+        if (m.sh) {
+          if (better(m, shiny)) shiny = m;
+        } else if (better(m, normal)) normal = m;
+      }
+      const path = shiny ? links.get(shiny.id) : [];
+      const missing = path.map((t) => (t.mega ? 's.' + t.mega : t.need)).filter((k) => k && !p.wallet[k]);
+      const r = shiny?.r || 0,
+        need = 15 - (r * (r + 1)) / 2,
+        done = shiny?.id === id && r === 5 && shiny.lv === 100;
+      return { id, shiny, normal, locked, path, missing, done, need };
+    }
+    // 成型顺序与战斗出场顺序分开。相同品级的双属性宝石可以混付。
+    const priority = [103, 72481, 250, 464, 589, 609, ...book.slice(6)];
+    function budget(count, p) {
+      const rows = priority
+        .filter((id) => book.indexOf(id) < count)
+        .map((id) => ({ ...inspect(id, p), paid: {}, short: 0 }));
+      const payees = new Map();
+      // 为一颗宝石找位置。库存已分配时，尝试把现有收款人挪到其另一种属性。
+      function place(row, seen) {
+        for (const k of D.mons[row.id].rank) {
+          if (seen.has(k) || !p.wallet[k]) continue;
+          seen.add(k);
+          if (!payees.has(k)) payees.set(k, []);
+          const slot = payees.get(k);
+          if (slot.length < p.wallet[k]) {
+            slot.push(row);
+            return true;
+          }
+          for (let i = 0; i < slot.length; i++) {
+            if (place(slot[i], seen)) {
+              slot[i] = row;
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      let need = 0,
+        short = 0,
+        cost = 0;
+      for (const r of rows) {
+        need += r.need;
+        for (let n = 0; n < r.need; n++)
+          if (!place(r, new Set())) {
+            r.short = r.need - n;
+            break;
+          }
+        short += r.short;
+        cost += r.short * D.gemPrices[byId.get(r.id).tier];
+      }
+      for (const [key, assigned] of payees) for (const r of assigned) r.paid[key] = (r.paid[key] || 0) + 1;
+      return { rows, need, used: need - short, short, cost };
+    }
+    // 与同位置的单只基准比较，再给实测阵容成员留优先权。只用于同档选材，不参与战斗数值。
+    const best = {},
+      merit = {};
+    for (const x of list) best[x.slot] = Math.max(best[x.slot] || 0, x.score);
+    for (const x of list) {
+      const i = priority.indexOf(x.id);
+      const role = i < 0 ? 0 : i < 6 ? 1 : i < 8 ? 0.96 : 0.84;
+      const solo = (Math.max(0, x.score) / Math.max(1, best[x.slot])) * (x.reviewed ? 0.8 : 0.64);
+      merit[x.id] = Math.max(role, x.slot === 'dual' ? solo * 0.5 : solo);
+    }
+    // 已经进化到班基拉斯等本体时，升阶投入能带入对应 Mega。
+    for (const stone of Object.values(D.stones))
+      if (book.includes(stone.id)) merit[stone.base] = Math.max(merit[stone.base], merit[stone.id] * 0.96);
+    // 普通野外池只用于说明地点。排除每日随机池和限时活动，不能由图鉴记录推断持有状态。
+    const bySource = new Map(),
+      clock = ['', '早晨', '白天', '早晨 / 白天', '夜晚', '早晨 / 夜晚', '白天 / 夜晚', ''];
+    for (const [chapter, area, mask, ...ids] of data.routes) {
+      const [reg, badge] = data.ch[chapter],
+        name = [engine.label[reg], badge, area === badge ? '' : area].filter(Boolean).join(' · ');
+      for (const source of ids) {
+        if (!bySource.has(source)) bySource.set(source, []);
+        bySource.get(source).push({ source, name, chapter, time: clock[mask], mask });
+      }
+    }
+    function places(id, p) {
+      const out = [];
+      for (const source of paths(id).keys()) {
+        for (const r of bySource.get(source) || []) out.push({ ...r, open: r.chapter <= p.unlock });
+        const z = data.zones[source];
+        if (z) out.push({ source, name: engine.label[z[0]] + ' · ' + z[1], time: clock[z[2]], open: null });
+      }
+      return out;
+    }
+    function lookup({ q = '', slot: role = '', owned = '', order = 'score', type = '', tier = '' } = {}, p) {
+      const key = q.trim().toLowerCase(),
+        number = /^#?\d+$/.test(key) ? Number(key.replace('#', '')) : null;
+      const matches = list.filter((x) => {
+        if (
+          (role && x.slot !== role) ||
+          (type && !D.mons[x.id].types.includes(type)) ||
+          (tier !== '' && x.tier !== Number(tier))
+        )
+          return false;
+        if (
+          number !== null
+            ? number !== x.id
+            : key && ![...paths(x.id).keys()].some((i) => names(i).toLowerCase().includes(key))
+        )
+          return false;
+        if (!owned) return true;
+        const state = inspect(x.id, p);
+        if (owned === 'family') return !!state.shiny;
+        if (owned === 'need') return !state.shiny;
+        if (owned === 'exact') return state.shiny?.id === x.id;
+        if (owned === 'normal') return state.normal?.id === x.id;
+        return true;
+      });
+      return order === 'score' ? matches : matches.sort((a, b) => b[order] - a[order]);
+    }
+    // 仅在一次对局内复算可替换位置。初选和最终评估使用两组互不重叠的样本。
+    function trySwap(f, dark, count, incoming, profile, p) {
+      const night = f.when ? f.when === 'night' : dark;
+      const pick = match(f, count, night);
+      const { id, foe } = f;
+      const challenge = {
+        id,
+        foe,
+        tag: foe ? 'zone' : 'league',
+        t: 5,
+        night,
+        side: 'all',
+        key: (foe ? 'zone:' + id + '-' + foe : 'league:' + id) + '/5',
+      };
+      const bonus = profile === 'mine' ? p.bonus : Object.fromEntries(Object.keys(D.region).map((k) => [k, 0.2]));
+      const state = { auto: true, bonus };
+      const unit = (i) => ({
+        u: i,
+        id: i,
+        side: 'all',
+        r: 5,
+        lv: 100,
+        sh: profile !== 'plain' && !(profile === 'common' && D.mons[i].lg),
+        taste: null,
+        ban: [],
+      });
+      const sim = (ids, n = pick.n, seed = 4891092) => engine.sim(state, challenge, ids.map(unit), n, seed);
+      const base = { ...pick, night, win: sim(pick.team).win };
+      if (!incoming) return base;
+      if (pick.team.includes(incoming)) return { ...base, same: true };
+      let best;
+      for (const [i, out] of pick.team.entries()) {
+        const changed = pick.team.slice();
+        changed[i] = incoming;
+        if (!engine.valid(challenge, changed.map(unit))) continue;
+        const probe = sim(changed, foe ? 96 : 60, 185081);
+        const score = probe.win + 0.045 * probe.progress;
+        if (!best || score > best.score) best = { changed, out, score };
+      }
+      if (!best) return { ...base, blocked: true };
+      const after = sim(best.changed);
+      return { ...base, incoming, out: best.out, changed: best.changed, next: after.win };
+    }
+    function clues(id) {
+      const out = [];
+      for (const key of paths(id).keys()) for (const s of data.story[key] || []) out.push(names(key) + ' · ' + s);
+      return out;
+    }
+    return {
+      list,
+      book,
+      hints,
+      byId,
+      fights,
+      match,
+      summary,
+      flags,
+      tested,
+      paths,
+      inspect,
+      priority,
+      budget,
+      merit,
+      places,
+      lookup,
+      trySwap,
+      clues,
+    };
+  }
+
   const Elite = (() => {
     let root = null,
       engine = null,
@@ -4913,6 +5268,7 @@
     const prefKey = 'pcgElitePrefs1',
       dataKey = 'pcgEliteLast1';
     const defaults = {
+      road: true,
       mode: 'long',
       shiny: 'prefer',
       threshold: 0.5,
@@ -5014,6 +5370,864 @@
       ['only', '只练异色'],
       ['neutral', '不分颜色'],
     ];
+    // 全图鉴页只读。保存独立的选项和快照，不覆盖用户上一次存档试算。
+    let atlas, road;
+    function resetRoad() {
+      road = {
+        open: false,
+        tab: 'path',
+        count: 8,
+        p: null,
+        sig: '',
+        q: '',
+        slot: '',
+        owned: '',
+        order: 'score',
+        type: '',
+        tier: '',
+        limit: 18,
+        foe: '384',
+        period: 'now',
+        profile: 'full',
+        tryId: null,
+      };
+    }
+    resetRoad();
+    function roadModel() {
+      return (atlas ??= createRoadmap(db, readRoadData(), engine));
+    }
+    const pokemon = (id) => db.mons[id].name;
+    const gemTiers = ['普通', '少见', '稀有', '传说', '至尊'];
+    const elemental = {
+      normal: '一般',
+      fire: '火',
+      water: '水',
+      grass: '草',
+      electric: '电',
+      ice: '冰',
+      fighting: '格斗',
+      poison: '毒',
+      ground: '地面',
+      flying: '飞行',
+      psychic: '超能力',
+      bug: '虫',
+      rock: '岩石',
+      ghost: '幽灵',
+      dragon: '龙',
+      dark: '恶',
+      steel: '钢',
+      fairy: '妖精',
+    };
+    const rdTypes = (id) => db.mons[id].types.map((k) => elemental[k]).join(' / ');
+    const rdGems = (id) =>
+      gemTiers[atlas.byId.get(id).tier] + ' · ' + db.mons[id].rank.map((k) => elemental[k.split(':')[0]]).join('或');
+    const rdField = (key, label, opts, extra = '') =>
+      '<label><span>' +
+      label +
+      '</span><select aria-label="' +
+      label +
+      '" data-road="' +
+      key +
+      '" ' +
+      extra +
+      '>' +
+      opts
+        .map(
+          ([k, t]) =>
+            '<option value="' +
+            text(k) +
+            '"' +
+            (String(road[key]) === String(k) ? ' selected' : '') +
+            '>' +
+            text(t) +
+            '</option>',
+        )
+        .join('') +
+      '</select></label>';
+    const rdCount = () =>
+      rdField(
+        'count',
+        '培养规模',
+        Array.from({ length: 9 }, (_, i) => [i + 6, i ? i + 6 + ' 只 · ' + i + ' 替补' : '6 只 · 主力']),
+      );
+    const rdNav = (k, title, on) => button(k, title, '', 'aria-pressed="' + on + '"');
+    const roadSwitch = () =>
+      '<div class="ep-tabs rd-switch">' +
+      rdNav('mine', '我的存档', !road.open) +
+      rdNav('atlas', '全图鉴', road.open) +
+      '</div>';
+    const goalMark = (id) => {
+      const a = roadModel(),
+        i = a.book.indexOf(id);
+      if (i >= 0) return '全图鉴 · ' + (i < 6 ? '主力' : i < 8 ? '核心替补' : '专项替补');
+      if (Object.values(db.stones).some((s) => s.base === id && a.book.includes(s.id)))
+        return '全图鉴 · 后续可转 Mega，保留阶数';
+      return '';
+    };
+    function roadKey(p) {
+      const assets = Object.entries(p.wallet).filter(([k]) => !k.includes('candy'));
+      const prog = CACHE.rows;
+      const stones = prog
+        ? [...prog.ch, ...prog.wild, ...prog.spot, ...prog.other].map((r) => [
+            r.key,
+            r.s,
+            r.line,
+            r.ownS,
+            r.unconfirmed,
+          ])
+        : [];
+      return fingerprint([
+        p.unlock,
+        p.unlocked,
+        stones,
+        p.night,
+        rdPhase(),
+        p.link,
+        p.bonus,
+        assets,
+        p.mons.map((m) => [m.id, m.sh, m.side, m.r, m.lv, m.cap]),
+      ]);
+    }
+    function roadRefresh() {
+      try {
+        const { owner, data, key } = snapshot();
+        if (owner !== who) {
+          resetRoad();
+          update();
+          return false;
+        }
+        road.p = data;
+        road.sig = roadKey(data);
+        if (report) stale = key !== sig;
+        else {
+          view = data;
+          sig = key;
+        }
+        roadModel();
+        road.open = true;
+        problem = '';
+        return true;
+      } catch {
+        resetRoad();
+        update();
+        return false;
+      }
+    }
+    function roadClick(k, target) {
+      if (k === 'atlas' || k === 'rd-refresh') {
+        if (roadRefresh()) paint();
+        return true;
+      }
+      if (k === 'mine') {
+        road.open = false;
+        if (!report) {
+          try {
+            pull(false);
+          } catch {
+            update();
+            return true;
+          }
+        }
+        paint();
+        return true;
+      }
+      if (!k.startsWith('rd-')) return false;
+      if (k === 'rd-reference') {
+        if (roadRefresh()) {
+          road.foe = target.dataset.id;
+          road.tryId = null;
+          road.tab = 'battle';
+          paint();
+        }
+        return true;
+      }
+      if (!road.open) return true;
+      if (k === 'rd-try' || k === 'rd-clear') {
+        road.tryId = k === 'rd-clear' ? null : Number(target.dataset.id);
+        road.tab = 'battle';
+        paint();
+        return true;
+      }
+      if (k === 'rd-reset') {
+        Object.assign(road, { q: '', slot: '', type: '', owned: '', tier: '', order: 'score', limit: 18 });
+        paint();
+        return true;
+      }
+      if (k === 'rd-next') {
+        const start = road.limit;
+        road.limit += 18;
+        target.outerHTML = rdRows(atlas.lookup(road, road.p), start);
+        root.querySelectorAll('[data-candidate]>summary')[start]?.focus({ preventScroll: true });
+        return true;
+      }
+      if (['rd-path', 'rd-list', 'rd-battle'].includes(k)) {
+        road.tab = k.slice(3);
+        paint();
+      }
+      return true;
+    }
+    function roadChange(el) {
+      if (!road.open) return;
+      const key = el.dataset.road;
+      if (road.tab === 'list') {
+        if (['slot', 'order', 'owned', 'type', 'tier'].includes(key) && road[key] !== el.value) {
+          road[key] = el.value;
+          rdUpdateList();
+        }
+        return;
+      }
+      if (key === 'count') road.count = Number(el.value);
+      if (['profile', 'foe', 'period'].includes(key)) road[key] = el.value;
+      paint();
+      root.querySelector('[data-road="' + key + '"]')?.focus({ preventScroll: true });
+    }
+    const rdOrders = [
+      ['score', '长期 · 日夜平均'],
+      ['early', '中期 · Ⅲ阶'],
+      ['plain', '普通版 · Ⅴ阶'],
+      ['zone', '只看精英'],
+      ['league', '只看联盟'],
+    ];
+    const rdDelta = (x) => (x > 0 ? '+' : '') + x.toFixed(1);
+    function rdCandidate(x, i) {
+      const id = x.id,
+        s = atlas.inspect(id, road.p),
+        score = x[road.order];
+      const state = s.shiny || s.locked || s.normal ? ' · ' + rdStatus(s) : '';
+      const h =
+        '<span class="ep-order">' +
+        (i + 1) +
+        '</span><div class="ep-title"><b>' +
+        x.name +
+        '</b><small>' +
+        atlas.flags[x.slot] +
+        ' · ' +
+        rdTypes(id) +
+        state +
+        '</small></div><span class="' +
+        (score > 0 ? 'ok' : 'ep-soft') +
+        '">' +
+        rdDelta(score) +
+        '</span>';
+      return more(h, '').replace('<details ', '<details data-candidate="' + id + '" ');
+    }
+    function rdCandidateBody(id) {
+      const x = atlas.byId.get(id),
+        s = atlas.inspect(id, road.p),
+        h = atlas.hints[id];
+      const header = pair(
+        '#' + id + ' · ' + engine.label[db.mons[id].reg],
+        x.reviewed ? '已复测' : '初筛参考',
+        'ep-small',
+      );
+      const noteRole =
+        x.slot === 'dual' ? note('双占位，同时占用传说和 Mega 名额。评分未扣除放弃另一个名额的影响。', 'warm') : '';
+      const mark = goalMark(id);
+      const alt = rdOrders.map(([k, t]) => pair(t, rdDelta(x[k]) + ' 点', 'ep-amount')).join('');
+      return (
+        header +
+        button('rd-try', '试换 · ' + x.name, 'ep-light', 'data-id="' + id + '"') +
+        (mark ? note(mark, 'ok') : '') +
+        noteRole +
+        (h ? note(h[3]) : '') +
+        note('优势对局　' + x.best.join('、')) +
+        rdPossession(s) +
+        rdBill(s) +
+        rdWhere(id) +
+        more('比较各场景', alt + note('长期对照中，有 ' + x.ahead + ' 项挑战的平均胜率提升至少 20 个百分点。'))
+      );
+    }
+    function rdRows(rows, start = 0) {
+      return (
+        rows
+          .slice(start, road.limit)
+          .map((x, i) => rdCandidate(x, start + i))
+          .join('') +
+        (rows.length > road.limit
+          ? button('rd-next', '再看 ' + Math.min(18, rows.length - road.limit) + ' 只', 'ep-light')
+          : '')
+      );
+    }
+    function rdResults() {
+      const rows = atlas.lookup(road, road.p);
+      const count = pair('<b>' + rows.length + ' 个结果</b>', '对照增益 · 百分点', 'ep-small');
+      return count + (rdRows(rows) || note('未找到匹配的宝可梦。可以清空筛选后再搜。'));
+    }
+    function rdList() {
+      const tiers = gemTiers.map((v, i) => [i, v]);
+      return (
+        '<div class="rd-find"><input type="search" data-road="q" maxlength="46" placeholder="名称、进化前名称或编号" aria-label="按名称、进化前名称或编号查找" value="' +
+        text(road.q) +
+        '">' +
+        button('rd-reset', '重置', 'ep-quiet') +
+        '</div>' +
+        '<div class="ep-fields">' +
+        rdField('slot', '队伍位置', [['', '全部位置'], ...Object.entries(atlas.flags)]) +
+        rdField('order', '比较场景', rdOrders) +
+        '</div>' +
+        more(
+          '按持有、属性和宝石筛选',
+          '<div class="ep-fields">' +
+            rdField('owned', '我的仓库', [
+              ['', '不限持有'],
+              ['exact', '已有目标异色'],
+              ['family', '异色含前身'],
+              ['need', '缺异色及前身'],
+              ['normal', '已有目标普通'],
+            ]) +
+            rdField('type', '宝可梦属性', [['', '全部属性'], ...Object.entries(elemental)]) +
+            rdField('tier', '宝石品级', [['', '全部品级'], ...tiers]) +
+            '</div>',
+          !!(road.owned || road.type || road.tier),
+        ) +
+        more(
+          '怎么看单只评分',
+          note(
+            '固定五位队友，更换第六位。分数表示相对常规最终形态基准的胜率变化，单位为百分点。位置限制和整队搭配请看培养路线。',
+          ) +
+            note(
+              '长期按Ⅴ阶、100 级、全员异色 +20% 计算，日夜平均。中期按Ⅲ阶、异色 +6%，普通版按Ⅴ阶无异色，均以白天为主，限时关按开放时段。',
+            ) +
+            note(
+              '离线共 ' +
+                num(atlas.tested) +
+                ' 场单只对照，覆盖 ' +
+                atlas.list.length +
+                ' 个候选。其中 ' +
+                atlas.list.filter((x) => x.reviewed).length +
+                ' 个加样复测。接近的分数会受抽样影响。',
+            ),
+        ) +
+        '<div data-rd-list>' +
+        rdResults() +
+        '</div>'
+      );
+    }
+    function rdUpdateList() {
+      road.limit = 18;
+      const node = root.querySelector('[data-rd-list]');
+      if (node) node.innerHTML = rdResults();
+    }
+    function roadInput(ev) {
+      if (road.open && ev.target.dataset.road === 'q') {
+        road.q = ev.target.value;
+        if (!ev.isComposing) rdUpdateList();
+      }
+    }
+    function roadExpand(ev) {
+      const el = ev.target;
+      if (!road.open || !el.open) return;
+      if (el.dataset.candidate) {
+        const details = el.querySelector('.ep-details');
+        if (!details.childElementCount) details.innerHTML = rdCandidateBody(Number(el.dataset.candidate));
+      }
+      if (el.dataset.candidate || el.dataset.goal) {
+        const top = root.getBoundingClientRect().top;
+        if (el.getBoundingClientRect().top > top + root.clientHeight * 0.45) el.scrollIntoView({ block: 'start' });
+      }
+    }
+    function roadPanel() {
+      const nav =
+        '<div class="ep-filters rd-nav">' +
+        rdNav('rd-path', '培养路线', road.tab === 'path') +
+        rdNav('rd-list', '图鉴排名', road.tab === 'list') +
+        rdNav('rd-battle', '精英换人', road.tab === 'battle') +
+        '</div>';
+      const notice =
+        '<div class="ep-note warm" data-road-fresh hidden>存档或时段有变化。' +
+        button('rd-refresh', '更新持有状态', 'ep-quiet') +
+        '</div>';
+      return nav + notice + (road.tab === 'list' ? rdList() : road.tab === 'battle' ? rdBattle() : rdPath());
+    }
+    function roadSources() {
+      const c = clientFor(bundlePath());
+      return (
+        c.elite &&
+        !c.changed?.some((x) =>
+          ['encounters', 'routes', 'tiers', 'wildConfig', 'daily', 'stones', 'drops', 'raids', 'raidConfig'].includes(
+            x,
+          ),
+        )
+      );
+    }
+    const rdPlaces = (id) => (roadSources() ? atlas.places(id, road.p) : []);
+    function rdPhase() {
+      const hour = new Date().getHours();
+      return hour < 8 || hour >= 20 ? 4 : hour < 10 ? 1 : 2;
+    }
+    function rdStatus(s) {
+      if (s.done) return '已练满';
+      if (s.shiny) return s.shiny.id === s.id ? '异色 ' + grade(s.shiny.r) + '阶' : '有异色前身';
+      if (s.locked) return '进化锁定';
+      if (s.normal) return '有普通版';
+      return '待收集';
+    }
+    function rdSummary(s) {
+      const badge = rdStatus(s);
+      return '<span class="rd-badge ' + (s.shiny ? 'ok' : s.locked ? 'warm' : '') + '">' + badge + '</span>';
+    }
+    function rdPossession(s) {
+      const id = s.id,
+        m = s.shiny;
+      let html = '';
+      if (m) {
+        html += note('在库　' + monName(m) + ' · ' + level(m), 'ok');
+        if (s.path.length) {
+          const steps = s.path.map(
+            (t) =>
+              pokemon(t.id) +
+              (t.mega
+                ? '（' + resource('s.' + t.mega) + '）'
+                : t.need
+                  ? '（' + resource(t.need) + '）'
+                  : t.party
+                    ? '（与' + pokemon(t.party) + '同队升级）'
+                    : t.lv
+                      ? '（' + t.lv + ' 级）'
+                      : ''),
+          );
+          html += note('进化到 ' + steps.join(' → '));
+          if (s.path.some((t) => !t.mega)) html += note('先完成常规进化，再升阶。', 'warm');
+          if (s.missing.length) html += note('缺少 ' + s.missing.map(resource).join('、'), 'warm');
+          const party = s.path.find((t) => t.party)?.party;
+          if (party && !road.p.mons.some((x) => x.id === party && x.side === m.side))
+            html += note('还要准备 ' + pokemon(party) + ' 同队。', 'warm');
+        }
+      } else {
+        if (s.locked) html += note(monName(s.locked) + ' 已升阶，不能继续常规进化。另找未升阶的异色。', 'warm');
+        if (s.normal)
+          html += note(
+            '普通版　' +
+              pokemon(s.normal.id) +
+              ' · ' +
+              level(s.normal) +
+              (db.mons[id].lg ? '，可先过渡。' : '，优先把宝石留给异色。'),
+          );
+        if (!s.locked && !s.normal) html += note('仓库暂无目标或可进化的前身。');
+      }
+      return html;
+    }
+    function rdStone(id) {
+      const entry = Object.entries(db.stones).find(([, v]) => v.id === id);
+      if (!entry || !roadSources()) return '';
+      const key = entry[0],
+        c = clientFor(bundlePath()),
+        rows = CACHE.rows;
+      if (
+        !c.prediction ||
+        !rows ||
+        CACHE.bundle !== c.path ||
+        fingerprint(CACHE.profile) !== who ||
+        rows.progress.problem
+      )
+        return note('闪光进化石进度请在「进度」页核对。');
+      const row = [...rows.ch, ...rows.wild, ...rows.spot, ...rows.other].find((r) => r.key === key);
+      if (!row) return '';
+      const src = { ch: '章节团战', wild: '野外掉落', spot: '隐藏点', other: '其他来源' }[row.kind];
+      const detail =
+        row.notice || row.unconfirmed
+          ? '待核对掉落'
+          : road.p.wallet['s.' + key]
+            ? '背包已有'
+            : row.ownS
+              ? '已获得，背包暂无可用石头'
+              : !rows.progress.unlocked
+                ? '通关卡洛斯联盟后解锁'
+                : row.kind === 'other'
+                  ? row.line
+                  : row.s === '—'
+                    ? row.status
+                    : row.s;
+      const where = [row.where, row.when, row.team ? '同队带' + row.team : '', row.kind === 'other' ? row.src : '']
+        .filter(Boolean)
+        .join(' · ');
+      return note(
+        '闪光进化石进度 · ' + text(src) + '<br>' + text(detail || '请看进度页') + (where ? '<br>' + text(where) : ''),
+        'rd-stone',
+      );
+    }
+    function rdWhere(id) {
+      if (!roadSources()) return note('获取规则有变化，暂不显示地点和条件。', 'warm');
+      const h = atlas.hints[id],
+        places = rdPlaces(id);
+      const flat = places
+        .filter((r) => r.open !== null)
+        .sort(
+          (a, b) =>
+            Number(b.open) - Number(a.open) ||
+            Number(!!(b.mask & rdPhase())) - Number(!!(a.mask & rdPhase())) ||
+            a.chapter - b.chapter,
+        );
+      const zone = places.find((r) => r.open === null);
+      let out = '';
+      if (h) out = note('获取 ' + h[0] + ' · ' + h[1]) + note(h[2]);
+      else if (zone) out = note(zone.name + (zone.time ? ' · ' + zone.time : '') + ' · 需满足区域挑战条件');
+      if (flat.length) {
+        const items = flat.map((r) =>
+          note(
+            pokemon(r.source) + ' · ' + r.name + (r.time ? ' · ' + r.time : '') + (!r.open ? ' · 未解锁' : ''),
+            r.open && r.mask & rdPhase() ? 'ok' : '',
+          ),
+        );
+        out += more(
+          '主线路段 · ' + flat.length + ' 处',
+          items.join('') + note('按常规遇敌表列出，天气和活动可能改变结果。'),
+          !h && flat.length < 4,
+        );
+      }
+      const tips = atlas.clues(id);
+      if (tips.length)
+        out += more(
+          '剧情与特殊来源',
+          tips.map((t) => note(text(t))).join('') + note('剧情不一定可重复，获得异色还要满足游戏条件。'),
+          !h && !flat.length,
+        );
+      out += rdStone(id);
+      return out || note('暂无已核对的来源，请以游戏内的特殊活动和图鉴说明为准。');
+    }
+    function rdBill(s) {
+      const id = s.id,
+        rc = atlas.byId.get(id),
+        amt = s.need;
+      let html = pair('升到Ⅴ阶还需 ' + amt + ' 颗', rdGems(id), 'ep-small');
+      if (!amt) return note('已达Ⅴ阶，无需再投宝石。', 'ok');
+      if (s.paid) {
+        const used = bill(s.paid);
+        if (used) html += note('预留 ' + used);
+        if (s.short)
+          html += note('还缺 ' + s.short + ' 颗，参考价 ' + num(s.short * db.gemPrices[rc.tier]) + ' 碎片。', 'warm');
+      } else {
+        const stock = db.mons[id].rank.reduce((n, k) => n + (road.p.wallet[k] || 0), 0);
+        html += note(
+          '可用 ' + stock + ' 颗。' + (stock >= amt ? '单独培养够用。' : '单独培养还缺 ' + (amt - stock) + ' 颗。'),
+        );
+      }
+      return html;
+    }
+    function rdMember(s, i) {
+      const id = s.id,
+        h = atlas.hints[id];
+      const title =
+        '<span class="ep-order">' +
+        (i + 1) +
+        '</span><div class="ep-title"><b>' +
+        pokemon(id) +
+        '</b><small>' +
+        (atlas.byId.get(id).slot === 'legend' ? '' : atlas.flags[atlas.byId.get(id).slot] + ' · ') +
+        rdGems(id) +
+        '</small></div>' +
+        rdSummary(s);
+      const info = note(h[3]) + rdPossession(s) + rdBill(s) + rdWhere(id);
+      return more(title, info).replace('<details ', '<details data-goal="' + id + '" ');
+    }
+    function rdNext(b) {
+      let pending;
+      for (const x of b.rows) {
+        const r = x.shiny;
+        if (!r || x.done) continue;
+        const first = x.path[0],
+          target = '已有异色' + pokemon(r.id);
+        function wait(action) {
+          pending ??= [target, action];
+        }
+        if (first) {
+          if (first.mega && road.p.link && (road.p.link.to === first.reg) !== (r.side === 'to')) {
+            wait('等地区连通后再转 Mega');
+            continue;
+          }
+          const key = first.mega ? 's.' + first.mega : first.need;
+          if (key && !road.p.wallet[key]) {
+            wait('还缺' + resource(key));
+            continue;
+          }
+          if (first.party && !road.p.mons.some((m) => m.id === first.party && m.side === r.side)) {
+            wait('同队还需' + pokemon(first.party));
+            continue;
+          }
+          if (first.time && (first.time === 'night') !== road.p.night) {
+            wait('等' + (first.time === 'night' ? '夜晚' : '白天') + '再进化');
+            continue;
+          }
+          if ((first.lv && first.lv > r.cap) || (first.party && r.lv >= r.cap)) {
+            wait('先确认升级上限和进化条件');
+            continue;
+          }
+          const why = first.need
+            ? '用' + resource(key)
+            : first.mega
+              ? '用闪光进化石'
+              : first.party
+                ? '带' + pokemon(first.party) + '升级'
+                : first.lv > r.lv
+                  ? '练到 ' + first.lv + ' 级'
+                  : '先进化';
+          return [target, why + ' → ' + pokemon(first.id)];
+        }
+        if (r.lv < r.cap) return [target, '先练到 ' + r.cap + ' 级'];
+        if (r.cap < 100) {
+          wait('已达当前等级上限，先推进主线');
+          continue;
+        }
+        if (!road.p.unlocked) {
+          wait('先解锁地下大洞窟');
+          continue;
+        }
+        if (x.need - x.short < r.r + 1) {
+          wait('先补升阶宝石');
+          continue;
+        }
+        return [target, '可准备升到 ' + grade(r.r + 1) + ' 阶'];
+      }
+      if (pending) return pending;
+      if (b.rows.every((x) => x.done)) return ['本组已练满', '去精英换人查对局'];
+      return ['先补齐异色目标', '点开成员查看进化条件'];
+    }
+    function rdFarm(b) {
+      if (!roadSources()) return '';
+      const groups = new Map();
+      for (const [i, s] of b.rows.entries()) {
+        if (s.shiny) continue;
+        for (const r of rdPlaces(s.id)) {
+          if (!r.open || !(r.mask & rdPhase())) continue;
+          if (!groups.has(r.name)) groups.set(r.name, { name: r.name, targets: new Map(), i });
+          const picked = groups.get(r.name).targets;
+          if (!picked.has(s.id)) picked.set(s.id, r.source);
+        }
+      }
+      const best = [...groups.values()].sort((a, b) => b.targets.size - a.targets.size || a.i - b.i)[0];
+      return best
+        ? note('可刷 ' + [...best.targets.values()].map(pokemon).join('、') + '<br>' + best.name, 'rd-farm')
+        : '';
+    }
+    function rdBattle() {
+      const idOf = (f) => String(f.foe || f.id),
+        p = road.p;
+      const f = atlas.fights.find((v) => idOf(v) === road.foe) || atlas.fights[0];
+      const enemy = rdField(
+        'foe',
+        '精英 / 联盟',
+        atlas.fights.map((v) => [idOf(v), (v.foe ? engine.label[v.reg] + ' · ' : '') + v.title]),
+      );
+      const forced = f.when === 'night' ? '夜晚' : '白天';
+      const time = f.when
+        ? '<label><span>限定时段</span><select data-road="period" disabled><option>' +
+          forced +
+          '</option></select></label>'
+        : rdField('period', '对战时段', [
+            ['now', '当前 · ' + (p.night ? '夜晚' : '白天')],
+            ['day', '白天'],
+            ['night', '夜晚'],
+          ]);
+      const profile = rdField('profile', '培养假设', [
+        ['full', '全异色 +20%'],
+        ['mine', '当前图鉴加成'],
+        ['common', '传说普通版'],
+        ['plain', '全员普通版'],
+      ]);
+      const head = '<div class="ep-fields rd-options">' + enemy + rdCount() + time + profile + '</div>';
+      const night = f.when ? f.when === 'night' : road.period === 'now' ? p.night : road.period === 'night';
+      const calc = (count, candidate) =>
+        road.profile === 'full' && !candidate
+          ? atlas.match(f, count, night)
+          : atlas.trySwap(f, night, count, candidate, road.profile, p);
+      const base = calc(6, null),
+        pick = calc(road.count, road.tryId),
+        extra = road.tryId;
+      const made = pick.team.filter((id) => !base.team.includes(id)),
+        dropped = base.team.filter((id) => !pick.team.includes(id));
+      const say = (ids) => ids.map(pokemon).join('、');
+      const transition = made.length ? say(dropped) + ' → ' + say(made) : '保留 6 只主力';
+      const same = road.count === 6;
+      const meta =
+        road.profile === 'mine'
+          ? '全员异色 · 只套用当前图鉴加成'
+          : road.profile === 'common'
+            ? '普通传说 · 其余异色 +20%'
+            : road.profile === 'plain'
+              ? '全员普通版'
+              : '全员异色 +20%';
+      const label = windows(f) || (f.id === 386 ? '形态轮换' : '');
+      const title = f.title + ' Ⅴ' + (label ? ' · ' + label : '');
+      const rates = same ? pct(base.win) : pct(base.win) + ' → ' + pct(pick.win);
+      const summary =
+        '<div class="ep-card hero">' +
+        pair('<b>' + title + '</b>', '<b class="ok">' + rates + '</b>', 'rd-headline') +
+        note(transition, base.win > pick.win ? 'warm' : 'ok') +
+        note((same ? '主力胜率' : '主力 → 轮换') + ' · ' + meta) +
+        (base.win > pick.win ? note('这个假设下轮换效果更差，建议先保留主力。', 'warm') : '') +
+        '</div>';
+      let test = '';
+      if (extra) {
+        const name = pokemon(extra);
+        let outcome;
+        if (pick.same) outcome = note(name + ' 已在参考队伍中。');
+        else if (pick.blocked)
+          outcome = note(
+            (atlas.byId.get(extra).slot === 'dual'
+              ? '双占位需要同时空出传说和 Mega 两个名额。'
+              : '队员、形态或名额冲突。') + '无法只换一只。',
+            'warm',
+          );
+        else {
+          const delta = (pick.next - pick.win) * 100;
+          const before = engine.interval(pick.win, pick.n),
+            after = engine.interval(pick.next, pick.n);
+          const uncertain = Math.abs(delta) < 3 || (before[1] >= after[0] && after[1] >= before[0]);
+          outcome =
+            note(pokemon(pick.out) + ' → ' + name) +
+            pair(
+              '<b>' + pct(pick.win) + ' → ' + pct(pick.next) + '</b>',
+              rdDelta(delta) + ' 个百分点',
+              delta > 0 ? 'ok' : 'warm',
+            ) +
+            note(
+              uncertain
+                ? '差距较小或抽样区间重叠，先别为此投入资源。'
+                : delta < 0
+                  ? '建议保留参考阵容。'
+                  : '可考虑在本关换入。',
+            );
+        }
+        test =
+          '<div class="ep-card rd-test">' +
+          pair('<b>换入对照 · ' + name + '</b>', button('rd-clear', '移除', 'ep-quiet'), 'ep-small') +
+          outcome +
+          '</div>';
+      }
+      const lineup =
+        '<div class="rd-heading">参考队伍 <span>出场顺序 · 100 级 Ⅴ阶</span></div><div class="ep-grid rd-team" data-squad>' +
+        pick.team
+          .map((id, i) => {
+            const who = atlas.inspect(id, p);
+            const incoming = made.includes(id);
+            const bonus = road.profile === 'mine' ? ' · +' + pct(p.bonus[db.mons[id].reg]) : '';
+            return (
+              '<div class="' +
+              (incoming ? 'rd-enter' : '') +
+              '"><b>' +
+              (i + 1) +
+              ' ' +
+              pokemon(id) +
+              '</b><small>' +
+              (incoming ? '换上 · ' : '') +
+              rdStatus(who) +
+              bonus +
+              '</small></div>'
+            );
+          })
+          .join('') +
+        '</div>';
+      return (
+        head +
+        summary +
+        test +
+        lineup +
+        note('可到图鉴排名点开任意宝可梦，用「试换」对比这支队伍。') +
+        button('rd-list', '去图鉴选一只试换', 'ep-light') +
+        more(
+          '胜率与换人说明',
+          note(
+            '按全异色满加成选队，其他假设只复算同一阵容。每队模拟 ' +
+              pick.n +
+              ' 次，均开启自动换人，无口味加成。仅改变假设，不读取队员实际等级。',
+          ) +
+            note(
+              '试换只替换一名队员，先筛合法位置再独立复算。结果受抽样波动影响，不保证最优。限时和轮换挑战按开放时模拟。',
+            ) +
+            note('组队限制和培养费用请结合存档核对。不会自动换队或使用道具。'),
+        )
+      );
+    }
+    function rdPath() {
+      const b = atlas.budget(road.count, road.p),
+        t = atlas.summary(road.count);
+      const done = b.rows.filter((r) => r.done).length,
+        have = b.rows.filter((r) => r.shiny).length;
+      const [title, action] = rdNext(b);
+      const hero =
+        '<div class="ep-card hero"><div class="rd-head"><div><b>' +
+        title +
+        '</b><small>' +
+        action +
+        '</small></div>' +
+        rdCount() +
+        '</div>' +
+        rdFarm(b) +
+        '</div>';
+      const overview = more(
+        '<div class="ep-title"><b>异色进度　' +
+          have +
+          ' / ' +
+          road.count +
+          '</b><small>含前身 · 练满 ' +
+          done +
+          ' 只 · 宝石预算</small></div><span>' +
+          (b.short ? '升满缺 ' + b.short + ' 颗' : '宝石够用') +
+          '</span>',
+        note('以全员异色Ⅴ阶为目标，已扣除已有阶数。普通版可过渡，单独保留。') +
+          note(
+            '还需 ' +
+              b.need +
+              ' 颗，库存可分配 ' +
+              b.used +
+              ' 颗。差额折合 ' +
+              num(b.cost) +
+              ' 碎片，不计经验和进化道具。',
+          ) +
+          note('前四只常规主力用的宝石属性互不重叠。同一颗宝石只预留一次，不会实际消耗。') +
+          b.rows.map((r) => pair(pokemon(r.id), r.short ? '缺 ' + r.short + ' 颗' : '够用', 'ep-amount')).join(''),
+      );
+      const stats = more(
+        '<div class="ep-title"><b>满配参考　' +
+          t.high +
+          ' / ' +
+          t.total +
+          ' 关</b><small>胜率达 80% · 平均 ' +
+          t.avg.toFixed(1) +
+          '%</small></div>',
+        pair('培养数量', '平均胜率　达标关数', 'ep-small') +
+          Array.from({ length: 9 }, (_, j) => {
+            const v = atlas.summary(6 + j);
+            return pair(
+              6 + j + ' 只',
+              v.avg.toFixed(1) + '%　' + v.high + ' / ' + v.total,
+              'ep-amount' + (j + 6 === road.count ? ' ok' : ''),
+            );
+          }).join('') +
+          note(
+            '每关从已培养成员中选 6 只。100 级、Ⅴ阶、全异色 +20%，无口味加成，开启自动换人。68 个精英与 6 个联盟等权，昼夜平均，轮换形态合算一关。',
+          ) +
+          note('整队模拟供长期规划。限时和轮换首领按开放时估算。当前队伍胜率请看「我的存档」。'),
+      );
+      const choices = more(
+        '传说和 Mega 怎么选',
+        note('传说　凤王 → 焰白酋雷姆 → 帝牙卢卡') +
+          note('Mega　超级班基拉斯 → 超级妙蛙花 → 超级暴鲤龙') +
+          note('凤王和焰白酋雷姆分担不同对局。拿到第一只就能先用普通版，优先保留异色。') +
+          note('原始盖欧卡同时占两种名额，从零升到Ⅴ阶要 15 颗至尊水属性宝石，建议后期再练。') +
+          note('单只高分不代表适合同时上场。优先搭好前 6 只，再按卡关情况补第 7、8 只。'),
+      ).replace('<details ', '<details data-choices ');
+      return (
+        hero +
+        overview +
+        stats +
+        '<div class="rd-heading">主力培养顺序 <span>4 常规 · 1 传说 · 1 Mega</span></div>' +
+        b.rows
+          .map(
+            (s, i) =>
+              (i === 6
+                ? '<div class="rd-heading">核心替补 <span>按对手轮换</span></div>'
+                : i === 8
+                  ? '<div class="rd-heading">专项替补 <span>卡关再投入</span></div>'
+                  : '') + rdMember(s, i),
+          )
+          .join('') +
+        choices +
+        note('优先异色，先完成常规进化再升阶。传说可先用普通版。双占位会同时用掉传说和 Mega 名额。') +
+        button('rd-battle', '查看精英换人', 'ep-light')
+      );
+    }
+
     function preference() {
       if (settings.mode === 'free') return '只换队';
       return (
@@ -5080,6 +6294,7 @@
     function pull(restore) {
       const { data, owner, key } = snapshot();
       if (who && who !== owner) {
+        resetRoad();
         stop();
         report = null;
         problem = '';
@@ -5150,6 +6365,7 @@
             check('candy', '用糖果') +
             check('rank', '升阶') +
             check('evo', '进化 / Mega') +
+            (settings.mode === 'long' ? check('road', '参考全图鉴') : '') +
             '</div>') +
         note('按当前等级、背包与组队限制试算。限时关按开放时估算。') +
         (free
@@ -5184,7 +6400,9 @@
         settings.mode === 'free'
           ? '用现有仓库找队伍，不考虑任何培养。'
           : settings.mode === 'long'
-            ? '兼顾当前和后一阶，优先能多次上场的队员。'
+            ? settings.road
+              ? '兼顾当前和后一阶。收益相近时，优先全图鉴主力和替补。'
+              : '兼顾当前和后一阶，优先能多次上场的队员。'
             : settings.mode === 'save'
               ? '优先用较少的资源提高胜率。'
               : '先找不花资源的队伍，再比较培养收益。';
@@ -5262,6 +6480,7 @@
         id = sig,
         user = who,
         opts = { ...settings };
+      if (opts.mode === 'long' && opts.road) opts.merit = roadModel().merit;
       report = null;
       paint();
       const fail = (err) => {
@@ -5408,7 +6627,13 @@
               .map(
                 (x) =>
                   db.mons[x.id].name +
-                  (x.level ? '（需 ' + x.level + ' 级）' : x.key ? '（' + resource(x.key) + '）' : ''),
+                  (x.party
+                    ? '（与' + db.mons[x.party].name + '同队升到 ' + x.level + ' 级）'
+                    : x.level
+                      ? '（需 ' + x.level + ' 级）'
+                      : x.key
+                        ? '（' + resource(x.key) + '）'
+                        : ''),
               )
               .join(' → '),
         );
@@ -5464,7 +6689,9 @@
         '">' +
         (delta || '提升进度') +
         '</span>';
+      const mark = settings.mode === 'long' && settings.road ? goalMark(a.to.id) : '';
       const info =
+        (mark ? note(mark, 'ok') : '') +
         pair('当前 ' + level(a.from), kind ? kind : engine.label[a.from.reg] || '', 'ep-small') +
         reuse +
         (a.missing
@@ -5637,6 +6864,7 @@
         if (f.tag === 'zone' && v.win === 0)
           info += note('这轮没试出胜场，平均还剩 ' + pct(1 - v.progress) + ' 血量。');
       }
+      info += button('rd-reference', '查看全图鉴Ⅴ阶换人参考', 'ep-light', 'data-id="' + (f.foe || f.id) + '"');
       return more(header, info).replace('<details ', '<details data-fight="' + f.key + '" ');
     }
     function teams() {
@@ -5773,6 +7001,11 @@
                   '初选时，若异色新增达标关数不少，且综合收益达到最优选项的 85%，优先选异色。胜率只计游戏实际加成。',
                 )
               : '') +
+            (settings.mode === 'long' && settings.road
+              ? note(
+                  '全图鉴参考只影响选材。综合收益在最佳方案的 90% 以上、当前和后阶达标收益均不减少时，优先选长期常用成员。',
+                )
+              : '') +
             note('升级优先按当前上限估算。部分特殊进化和限时条件未纳入。操作前请在游戏中核对材料。'),
         ) +
         note(
@@ -5788,16 +7021,19 @@
     function paint(keep = false) {
       if (!root) return;
       const top = keep ? root.scrollTop : 0;
-      const body = loading
-        ? '<div class="ep-card hero"><b data-stage>正在准备队伍</b><progress max="1" value="0"></progress><div data-now>计算只在本机进行</div></div>' +
-          button('cancel', '取消计算', 'ep-light') +
-          note('可以先去看进化石。刷新游戏会中断计算。')
-        : !view
-          ? button('refresh', '刷新存档', 'ep-light')
-          : report
-            ? results()
-            : home();
-      root.innerHTML = (problem ? note(text(problem), 'warm') : '') + body;
+      const useRoad = road.open && view && !loading;
+      const body = useRoad
+        ? roadPanel()
+        : loading
+          ? '<div class="ep-card hero"><b data-stage>正在准备队伍</b><progress max="1" value="0"></progress><div data-now>计算只在本机进行</div></div>' +
+            button('cancel', '取消计算', 'ep-light') +
+            note('可以先去看进化石。刷新游戏会中断计算。')
+          : !view
+            ? button('refresh', '刷新存档', 'ep-light')
+            : report
+              ? results()
+              : home();
+      root.innerHTML = (view && !loading ? roadSwitch() : '') + (problem ? note(text(problem), 'warm') : '') + body;
       root.scrollTop = top;
     }
     function update() {
@@ -5817,6 +7053,7 @@
       const target = ev.target.closest('[data-ep]');
       if (!target) return;
       const k = target.dataset.ep;
+      if (roadClick(k, target)) return;
       if (k === 'start') start();
       if (k === 'cancel') {
         stop();
@@ -5866,6 +7103,10 @@
     function optionChanged(ev) {
       const el = ev.target,
         k = el.dataset.key;
+      if (el.dataset.road) {
+        roadChange(el);
+        return;
+      }
       if (!Object.hasOwn(defaults, k)) return;
       const value =
         el.type === 'checkbox'
@@ -5914,6 +7155,9 @@
         }
         root.addEventListener('click', click);
         root.addEventListener('change', optionChanged);
+        root.addEventListener('input', roadInput);
+        root.addEventListener('compositionend', roadInput);
+        root.addEventListener('toggle', roadExpand, true);
         root.addEventListener('keydown', (e) => e.stopPropagation());
         if (!loading && !report) update();
         else paint();
@@ -5921,6 +7165,7 @@
       }
       if (lastCheck !== checkKey) {
         lastCheck = checkKey;
+        resetRoad();
         stop();
         update();
         return;
@@ -5935,8 +7180,15 @@
       }
       if (!hereData && !view) return;
       if (!hereData || hereData.owner !== who) {
+        resetRoad();
         stop();
         update();
+        return;
+      }
+      if (road.open) {
+        if (report && hereData.key !== sig) stale = true;
+        const hint = root.querySelector('[data-road-fresh]');
+        if (hint) hint.hidden = road.sig === roadKey(hereData.data);
         return;
       }
       if (report && hereData.key !== sig && !stale) {
@@ -5957,6 +7209,1716 @@
     }
     return { sync };
   })();
+
+  // 全图鉴各候选的对照结果、参考阵容复测记录和获取地点。打开精英培养时按需初始化。
+  function readRoadData(){return {"ch":[["kanto","灰色徽章"],
+      ["kanto","蓝色徽章"],
+      ["kanto","橙色徽章"],
+      ["kanto","彩虹徽章"],
+      ["kanto","粉红徽章"],
+      ["kanto","金色徽章"],
+      ["kanto","深红徽章"],
+      ["kanto","绿色徽章"],
+      ["kanto","冠军之路"],
+      ["kanto","四天王：科拿"],
+      ["kanto","四天王：希巴"],
+      ["kanto","四天王：菊子"],
+      ["kanto","四天王：阿渡"],
+      ["kanto","联盟冠军"],
+      ["johto","飞翼徽章"],
+      ["johto","昆虫徽章"],
+      ["johto","平原徽章"],
+      ["johto","雾徽章"],
+      ["johto","冲击徽章"],
+      ["johto","钢铁徽章"],
+      ["johto","愤怒之湖"],
+      ["johto","冰河徽章"],
+      ["johto","广播塔"],
+      ["johto","升龙徽章"],
+      ["johto","冠军之路"],
+      ["johto","四天王：一树"],
+      ["johto","四天王：阿桔"],
+      ["johto","四天王：希巴"],
+      ["johto","四天王：梨花"],
+      ["johto","联盟冠军"],
+      ["johto","白银山"],
+      ["hoenn","原石徽章"],
+      ["hoenn","拳头徽章"],
+      ["hoenn","发电徽章"],
+      ["hoenn","热量徽章"],
+      ["hoenn","烟囱山"],
+      ["hoenn","平衡徽章"],
+      ["hoenn","羽毛徽章"],
+      ["hoenn","送神山"],
+      ["hoenn","心灵徽章"],
+      ["hoenn","危机"],
+      ["hoenn","雨滴徽章"],
+      ["hoenn","冠军之路"],
+      ["hoenn","四天王：花月"],
+      ["hoenn","四天王：芙蓉"],
+      ["hoenn","四天王：波妮"],
+      ["hoenn","四天王：源治"],
+      ["hoenn","联盟冠军"],
+      ["sinnoh","煤炭徽章"],
+      ["sinnoh","森林徽章"],
+      ["sinnoh","遗迹徽章"],
+      ["sinnoh","铺石徽章"],
+      ["sinnoh","湿地徽章"],
+      ["sinnoh","矿山徽章"],
+      ["sinnoh","三座湖"],
+      ["sinnoh","冰河徽章"],
+      ["sinnoh","银河队基地"],
+      ["sinnoh","毁坏的世界"],
+      ["sinnoh","灯塔徽章"],
+      ["sinnoh","冠军之路"],
+      ["sinnoh","四天王：阿柳"],
+      ["sinnoh","四天王：菊野"],
+      ["sinnoh","四天王：大叶"],
+      ["sinnoh","四天王：悟松"],
+      ["sinnoh","联盟冠军"],
+      ["sinnoh","严酷山"],
+      ["unova","三元徽章"],
+      ["unova","基础徽章"],
+      ["unova","甲虫徽章"],
+      ["unova","古代城"],
+      ["unova","伏特徽章"],
+      ["unova","震动徽章"],
+      ["unova","喷射徽章"],
+      ["unova","冰柱徽章"],
+      ["unova","龙螺旋之塔"],
+      ["unova","传说徽章"],
+      ["unova","冠军之路"],
+      ["unova","四天王：婉龙"],
+      ["unova","四天王：越橘"],
+      ["unova","四天王：嘉德丽雅"],
+      ["unova","四天王：连武"],
+      ["unova","N的城堡"],
+      ["unova","魁奇思"],
+      ["unova","巨人洞窟"],
+      ["kalos","虫虫徽章"],
+      ["kalos","密阿雷市"],
+      ["kalos","巴尔法姆香殿"],
+      ["kalos","岩壁徽章"],
+      ["kalos","战斗徽章"],
+      ["kalos","植物徽章"],
+      ["kalos","电压徽章"],
+      ["kalos","妖精徽章"],
+      ["kalos","超能徽章"],
+      ["kalos","闪焰队"],
+      ["kalos","冰山徽章"],
+      ["kalos","冠军之路"],
+      ["kalos","四天王：帕琦拉"],
+      ["kalos","四天王：志米"],
+      ["kalos","四天王：雁铠"],
+      ["kalos","四天王：朵拉塞娜"],
+      ["kalos","联盟冠军"],
+      ["kalos","打败联盟后"]],"routes":[[0,"1号道路",3,16],
+      [0,"1号道路",7,19],
+      [0,"2号道路",3,10,13,16],
+      [0,"2号道路",4,43],
+      [0,"2号道路",7,19,50],
+      [0,"常青森林",3,1,10,11,13,14],
+      [0,"常青森林",4,43,48],
+      [0,"常青森林",7,25],
+      [1,"3号道路",3,16,21],
+      [1,"3号道路",4,4,35],
+      [1,"3号道路",7,27,39,74],
+      [1,"月见山",7,35,41,46,74],
+      [1,"4号道路",3,21],
+      [1,"4号道路",4,43],
+      [1,"4号道路",7,19,23,27],
+      [1,"金球大桥",3,10,11,13,14,16,69],
+      [1,"金球大桥",4,43,48],
+      [1,"金球大桥",7,54,63,118,129],
+      [2,"5号道路",3,16,69],
+      [2,"5号道路",4,43,52],
+      [2,"5号道路",7,56,63],
+      [2,"6号道路",3,16,69],
+      [2,"6号道路",4,43,52],
+      [2,"6号道路",7,56,129],
+      [2,"11号道路",3,21],
+      [2,"11号道路",4,96,104],
+      [2,"11号道路",7,23,27,118,129],
+      [2,"地鼠洞穴",7,50,51],
+      [3,"9号道路",3,21],
+      [3,"9号道路",4,4,35],
+      [3,"9号道路",7,19,23,27,74],
+      [3,"10号道路",3,21],
+      [3,"10号道路",4,35,92],
+      [3,"10号道路",7,23,27,74,100,118,129],
+      [3,"洞窟",7,41,66,74,95],
+      [3,"8号道路",3,16,58,69],
+      [3,"8号道路",4,37,43,52,88,92],
+      [3,"8号道路",7,23,27,56],
+      [3,"7号道路",3,16,58,69],
+      [3,"7号道路",4,37,43,52,88,92],
+      [3,"7号道路",7,23,27,56],
+      [4,"宝可梦塔",7,92,93,104,105],
+      [4,"12-13号道路",3,16,69,70],
+      [4,"12-13号道路",4,43,44,48,92],
+      [4,"12-13号道路",7,72,98,118,129,132],
+      [4,"14-15号道路",3,16,17,69,70,128],
+      [4,"14-15号道路",4,43,44,48,49,92],
+      [4,"14-15号道路",7,132],
+      [4,"狩猎地带",3,84,128],
+      [4,"狩猎地带",4,48,49,92],
+      [4,"狩猎地带",7,29,30,32,33,46,47,102,111,113,115,118,123,127,129,147],
+      [5,"自行车道",3,21,22,84],
+      [5,"自行车道",7,19,20,72,98,118,129],
+      [5,"7-8号道路",3,16,58,69,128],
+      [5,"7-8号道路",4,37,43,52,88,92],
+      [5,"7-8号道路",7,23,27,56],
+      [6,"19-20号道路",4,120],
+      [6,"19-20号道路",7,72,118,129],
+      [6,"无人发电厂",7,25,26,81,82,100,125],
+      [6,"双子岛",7,41,42,54,55,79,80,86,87,98,99,131],
+      [6,"宝可梦屋",7,4,6,37,58,77,88,89,109,110,126],
+      [7,"21号道路",3,16,17],
+      [7,"21号道路",4,120],
+      [7,"21号道路",7,19,20,72,90,114,116,118,129],
+      [7,"1号道路",3,16],
+      [7,"1号道路",7,19],
+      [7,"常青森林",3,1,10,11,13,14],
+      [7,"常青森林",4,43,48],
+      [7,"常青森林",7,25],
+      [7,"22号道路",3,21,128],
+      [7,"22号道路",4,43],
+      [7,"22号道路",7,19,29,32,129],
+      [8,"23号道路",3,21,22],
+      [8,"23号道路",4,35],
+      [8,"23号道路",7,23,24,27,28,74,118,129,132],
+      [8,"冠军之路",7,41,42,48,49,66,67,74,75,95,104,105],
+      [14,"29号道路",3,16,161,165],
+      [14,"29号道路",4,155,163,167],
+      [14,"29号道路",7,19,102,204],
+      [14,"30-31号道路",3,10,13,16,69,152],
+      [14,"30-31号道路",4,19,163,167],
+      [14,"30-31号道路",7,129,204,206],
+      [14,"喇叭芽之塔",7,19,92],
+      [15,"32号道路",3,69,187],
+      [15,"32号道路",4,41,163,194],
+      [15,"32号道路",7,19,23,72,129,179,211],
+      [15,"阿露福遗迹",3,20110,20111,20112,20113,20114],
+      [15,"阿露福遗迹",4,20115,20116,20117,20118,20119],
+      [15,"阿露福遗迹",7,177,201,235,20101,20102,20103,20104,20105,20106,20107,20108,20109],
+      [15,"连接洞窟",7,27,41,74,95,118,131,194,195],
+      [15,"33号道路",3,21,187,214],
+      [15,"33号道路",4,41,163],
+      [15,"33号道路",7,19,23,190],
+      [15,"呆呆兽之井",7,41,79,118,129],
+      [16,"桐树林",3,10,13,152],
+      [16,"桐树林",4,41,43,92,163,167],
+      [16,"桐树林",7,46,54,129,204],
+      [16,"34号道路",4,96,120,163],
+      [16,"34号道路",7,19,63,72,98,102,132,204],
+      [16,"35号道路",3,165,193],
+      [16,"35号道路",4,96,163,167],
+      [16,"35号道路",7,29,32,54,63,132],
+      [17,"自然公园",3,10,11,12,13,14,15,165,191],
+      [17,"自然公园",4,48,49,163,167],
+      [17,"自然公园",7,46,123,127,193],
+      [17,"36号道路",3,16,58],
+      [17,"36号道路",4,37,163,167],
+      [17,"36号道路",7,29,32,204,234],
+      [17,"37号道路",3,16,17,58],
+      [17,"37号道路",4,37,163,167,168],
+      [17,"37号道路",7,204,234],
+      [17,"烧焦塔",7,19,41,109,126,218],
+      [18,"38号道路",3,83,128,209],
+      [18,"38号道路",4,20,52,163],
+      [18,"38号道路",7,19,81,102,241],
+      [18,"39号道路",3,83,128],
+      [18,"39号道路",4,20,52,163],
+      [18,"39号道路",7,19,81,241],
+      [18,"40-41号道路",3,222],
+      [18,"40-41号道路",4,120,211],
+      [18,"40-41号道路",7,72,73,90,98,129,170,226],
+      [19,"漩涡列岛",7,41,72,86,98,99,116,117],
+      [19,"39号道路",3,83,128],
+      [19,"39号道路",4,20,52,163],
+      [19,"39号道路",7,19,81,241],
+      [19,"浅葱灯塔",7,72,81,82,98,164,179],
+      [20,"42号道路",3,21,22,214],
+      [20,"42号道路",4,41],
+      [20,"42号道路",7,56,74,118,179,190],
+      [20,"擂钵山",7,19,41,66,67,74,118,119,183],
+      [20,"43号道路",3,162,203],
+      [20,"43号道路",4,48,49,163,164],
+      [20,"43号道路",7,129,179,180],
+      [20,"愤怒之湖",4,48,163],
+      [20,"愤怒之湖",7,102,129,130,204],
+      [21,"43号道路",3,162,203],
+      [21,"43号道路",4,48,49,163,164],
+      [21,"43号道路",7,129,179,180],
+      [21,"火箭队基地",7,74,100,101,109],
+      [21,"火箭队基地B2",7,74,100,101,109],
+      [22,"满金市",4,52,198],
+      [22,"满金市",7,19,20,81,88,100,109],
+      [22,"地下室",7,19,52,53,88,100,228],
+      [22,"广播塔",7,19,88,89,109,110,198,228],
+      [23,"44号道路",3,21,69,70,152],
+      [23,"44号道路",4,43,44,164],
+      [23,"44号道路",7,108,114,223],
+      [23,"冰之小径",7,41,42,124,220,225],
+      [23,"45-46号道路",3,21],
+      [23,"45-46号道路",4,19,39],
+      [23,"45-46号道路",7,74,75,207,216,227,231],
+      [23,"龙之洞",7,129,148],
+      [24,"26号道路",3,77,84,85],
+      [24,"26号道路",4,19,20,163],
+      [24,"26号道路",7,27,28,72,74],
+      [24,"27号道路",3,77,84],
+      [24,"27号道路",4,163,194,195],
+      [24,"27号道路",7,23,24,72,74,90],
+      [24,"冠军之路",7,42,74,75,95,111,217,232],
+      [30,"22号道路",3,21,84,154,182],
+      [30,"22号道路",4,43],
+      [30,"22号道路",7,19,29,32,77,129],
+      [30,"28号道路",3,84,216],
+      [30,"28号道路",4,215,217],
+      [30,"28号道路",7,77,78,114,231],
+      [30,"白银山",7,42,55,75,95,195,215,246],
+      [30,"山顶",4,200],
+      [30,"山顶",7,55,75,95,195,215,246],
+      [31,"101号道路",3,252,265],
+      [31,"101号道路",7,261,263],
+      [31,"102-103号道路",3,265,273,278],
+      [31,"102-103号道路",4,255],
+      [31,"102-103号道路",7,129,183,261,263,270,280],
+      [31,"104号道路",3,265,276,278],
+      [31,"104号道路",7,129,183,261,263],
+      [31,"橙华森林",3,265,276],
+      [31,"橙华森林",7,261,263,285,287],
+      [32,"116号道路",3,276,300],
+      [32,"116号道路",7,39,63,261,263,290,293],
+      [32,"卡绿隧道",7,74,293],
+      [32,"105-106号道路",3,278],
+      [32,"105-106号道路",7,72,129,320],
+      [32,"石之洞窟",7,41,63,74,296,299,302,303,304],
+      [33,"107-108号道路",3,278,279],
+      [33,"107-108号道路",7,72,129,320],
+      [33,"弃船",7,72,129],
+      [33,"109号道路",3,278,279],
+      [33,"109号道路",7,72,129,320,341],
+      [33,"110号道路",3,278],
+      [33,"110号道路",4,43],
+      [33,"110号道路",7,72,129,261,263,309,311,312,316],
+      [34,"117号道路",3,315],
+      [34,"117号道路",4,43,313,314],
+      [34,"117号道路",7,118,129,183,261,263,341],
+      [34,"112号道路",7,66,74,183,322],
+      [34,"火焰小径",7,37,66,88,109,255,322,324],
+      [34,"113号道路",4,37],
+      [34,"113号道路",7,27,74,227,327],
+      [34,"凹凸山道",7,66,74,322,325],
+      [35,"114号道路",3,333,335],
+      [35,"114号道路",4,336],
+      [35,"114号道路",7,74,129,183,270,273,339],
+      [35,"流星瀑布",3,338],
+      [35,"流星瀑布",4,337],
+      [35,"流星瀑布",7,41,118,129,339,371],
+      [36,"111号道路沙漠",3,331],
+      [36,"111号道路沙漠",7,27,74,328,343],
+      [36,"幻影之塔",7,27,328],
+      [36,"新紫堇",7,81,100],
+      [36,"卡绿隧道",7,74,293],
+      [36,"104号道路",3,265,276,278,279],
+      [36,"104号道路",7,129,183,261,263],
+      [37,"118号道路",3,278],
+      [37,"118号道路",4,261],
+      [37,"118号道路",7,72,129,263,309,318],
+      [37,"123号道路",3,203,278],
+      [37,"123号道路",4,43,44,353,355],
+      [37,"123号道路",7,72,129,261,263,352],
+      [37,"119号道路",3,252,278,357],
+      [37,"119号道路",4,43],
+      [37,"119号道路",7,72,129,263,318,352],
+      [37,"120号道路",3,254],
+      [37,"120号道路",4,43],
+      [37,"120号道路",7,118,129,183,261,263,339,352],
+      [38,"121号道路",3,203,278],
+      [38,"121号道路",4,43,44,353,355],
+      [38,"121号道路",7,72,129,261,263,320],
+      [38,"狩猎地带",3,84,127,214],
+      [38,"狩猎地带",4,43,44],
+      [38,"狩猎地带",7,25,54,74,111,177,202,203],
+      [38,"122号道路",3,278,279],
+      [38,"122号道路",7,72,129,318,320],
+      [38,"送神山",7,37,307,353,355],
+      [38,"送神山山顶",3,278],
+      [38,"送神山山顶",4,353,355],
+      [38,"送神山山顶",7,37,74,307,358],
+      [38,"海洋队基地",7,81,100],
+      [39,"124号道路",3,278,279],
+      [39,"124号道路",4,170],
+      [39,"124号道路",7,72,129,318,320],
+      [39,"125号道路",3,278,279],
+      [39,"125号道路",4,120,170],
+      [39,"125号道路",7,72,129,318,320,341],
+      [39,"浅滩洞穴",7,41,72,129,320,363],
+      [39,"冰之间",7,41,361,363],
+      [40,"熔岩队基地",7,74,322,324],
+      [40,"128号道路",3,278,279],
+      [40,"128号道路",4,170],
+      [40,"128号道路",7,72,116,129,320,370],
+      [40,"海底",7,170,366,369],
+      [40,"海底洞窟",7,41,72,129,320],
+      [41,"126号道路",3,278,279],
+      [41,"126号道路",4,170],
+      [41,"126号道路",7,72,129,318,320],
+      [41,"觉醒祠堂",7,41,302,303],
+      [41,"127号道路",3,278,279],
+      [41,"127号道路",4,170],
+      [41,"127号道路",7,72,129,318,320],
+      [41,"129-131号道路",3,278,279],
+      [41,"129-131号道路",4,170],
+      [41,"129-131号道路",7,72,129,318,320],
+      [41,"132-134号道路",3,278,279],
+      [41,"132-134号道路",4,170],
+      [41,"132-134号道路",7,72,116,129,318,320],
+      [42,"彩幽市",3,278,279],
+      [42,"彩幽市",4,170],
+      [42,"彩幽市",7,72,116,129,320,370],
+      [42,"冠军之路",7,41,74,118,257,293,296,302,303,304,307,339],
+      [48,"201号道路",3,387,396],
+      [48,"201号道路",4,390,401],
+      [48,"201号道路",7,399],
+      [48,"心齐湖",3,396],
+      [48,"心齐湖",4,401],
+      [48,"心齐湖",7,54,118,129,399],
+      [48,"202号道路",3,387,396],
+      [48,"202号道路",4,401],
+      [48,"202号道路",7,399,403],
+      [48,"203号道路",3,396],
+      [48,"203号道路",4,41,390,401],
+      [48,"203号道路",7,54,63,118,129,399,403],
+      [48,"黑金闸口",7,41,54,74],
+      [48,"黑金炭坑",7,41,74,95],
+      [49,"204号道路",3,265,387,396],
+      [49,"204号道路",4,41,390,401],
+      [49,"204号道路",7,54,118,129,315,399,403],
+      [49,"花苑花田",3,267,396],
+      [49,"花苑花田",4,268,269,401],
+      [49,"花苑花田",7,315,399,417,427],
+      [49,"205号道路（南）",3,278],
+      [49,"205号道路（南）",4,401],
+      [49,"205号道路（南）",7,72,399,417,418,422],
+      [49,"山谷发电厂",3,278],
+      [49,"山谷发电厂",4,425],
+      [49,"山谷发电厂",7,72,399,403,417,418,422],
+      [49,"百代森林",3,267],
+      [49,"百代森林",4,92,163,198,200,269,401],
+      [49,"百代森林",7,266,268,315,399,427],
+      [49,"森之洋馆",4,200,355],
+      [49,"森之洋馆",7,92],
+      [49,"205号道路（东）",3,265],
+      [49,"205号道路（东）",4,163,401],
+      [49,"205号道路（东）",7,54,129,268,315,339,399,417,418,422],
+      [50,"206号道路",4,41,434],
+      [50,"206号道路",7,66,74,77,207,402,436],
+      [50,"迷幻洞窟",7,41,74,95,436,443],
+      [50,"207号道路",4,41,401],
+      [50,"207号道路",7,66,74,77],
+      [50,"天冠山",7,35,41,66,74,75,129,299,307,339,358,436],
+      [50,"208号道路",4,41],
+      [50,"208号道路",7,54,66,129,280,307,315,339,399,400],
+      [50,"互动广场",4,425],
+      [50,"互动广场",7,25,35,54,417,427],
+      [51,"209号道路",3,396,397],
+      [51,"209号道路",4,41,92,355],
+      [51,"209号道路",7,54,113,118,129,185,280,315,400],
+      [51,"迷失塔",7,41,42,92,198,200,355],
+      [51,"随意遗迹",3,20110,20111,20112,20113,20114],
+      [51,"随意遗迹",4,20115,20116,20117,20118,20119],
+      [51,"随意遗迹",7,41,63,201,436,20101,20102,20103,20104,20105,20106,20107,20108,20109],
+      [51,"210号道路（南）",3,397],
+      [51,"210号道路（南）",4,163,164],
+      [51,"210号道路（南）",7,74,77,113,122,123,315,402],
+      [51,"215号道路",3,397],
+      [51,"215号道路",4,41],
+      [51,"215号道路",7,63,74,77,108,123,183,402],
+      [52,"214号道路",4,41,228,434],
+      [52,"214号道路",7,54,74,75,77,111,118,129,185,203,402],
+      [52,"遗迹迷隧道",7,41,74,449],
+      [52,"立志湖畔",3,397],
+      [52,"立志湖畔",7,74,75,203,228,400,402],
+      [52,"213号道路",3,278,279,441],
+      [52,"213号道路",7,72,223,418,419,42201],
+      [52,"大湿地",3,193],
+      [52,"大湿地",4,163,164,451],
+      [52,"大湿地",7,54,79,114,183,194,195,400,453,454,455,42301],
+      [52,"212号道路（南）",4,163],
+      [52,"212号道路（南）",7,72,194,195,223,315,339,400,402,418,453,42201],
+      [52,"自豪的后院",3,396,397],
+      [52,"自豪的后院",4,163],
+      [52,"自豪的后院",7,25,35,39,52,77,113,183,311,312,315,352,402,417,427],
+      [52,"212号道路（北）",3,280,396,397],
+      [52,"212号道路（北）",7,54,118,129,183,281,315,402],
+      [53,"210号道路（北）",4,92,163,164,200,355],
+      [53,"210号道路（北）",7,54,66,67,123,129,307,333,339,400],
+      [53,"211号道路",3,77],
+      [53,"211号道路",4,41,163,164],
+      [53,"211号道路",7,66,67,74,75,307,358,399,436],
+      [53,"天冠山（211号道路）",7,41,66,74,299,307,436],
+      [53,"218号道路",3,278,431,441],
+      [53,"218号道路",7,72,122,129,419,422,423,456],
+      [54,"钢铁岛海岸",3,90],
+      [54,"钢铁岛海岸",7,72,73,129,130,211,278,279,456,457],
+      [54,"钢铁岛",7,41,42,74,75,95,208],
+      [54,"干涸的立志湖",3,397],
+      [54,"干涸的立志湖",4,164],
+      [54,"干涸的立志湖",7,54,55,118,129,358,400],
+      [54,"心齐湖",3,396],
+      [54,"心齐湖",4,164,401],
+      [54,"心齐湖",7,54,118,129,399],
+      [55,"天冠山（216号道路）",7,35,41,42,66,67,74,75,299,307,436],
+      [55,"216号道路",4,41,164,361],
+      [55,"216号道路",7,67,75,215,307,459],
+      [55,"217号道路",3,307],
+      [55,"217号道路",4,41,164,361],
+      [55,"217号道路",7,67,215,220,308,459],
+      [55,"睿智湖畔",3,74],
+      [55,"睿智湖畔",4,35,41,163,164,200,361],
+      [55,"睿智湖畔",7,66,67,215,220,307,308,459],
+      [55,"睿智湖",4,164,361],
+      [55,"睿智湖",7,54,55,118,129,215,358,400,459],
+      [57,"天冠山",7,35,41,42,67,75,299,308,358,436,437],
+      [57,"积雪的天冠山",4,35,42,164,359],
+      [57,"积雪的天冠山",7,67,299,308,358,437,459,460],
+      [57,"送行之泉",4,41,42,163,164,211],
+      [57,"送行之泉",7,54,55,74,75,118,119,129,130,355,356,358,396,397,399,400],
+      [58,"219号道路",3,90],
+      [58,"219号道路",4,170],
+      [58,"219号道路",7,72,73,129,130,278,279,366,456,457],
+      [58,"220号水路",4,211],
+      [58,"220号水路",7,72,73,129,130,170,171,278,279,456,457],
+      [58,"221号道路",3,90,389],
+      [58,"221号道路",4,170],
+      [58,"221号道路",7,72,73,129,130,185,203,278,279,315,366,418,419,422,423,434,435,456,457],
+      [58,"222号道路",3,278,431,441],
+      [58,"222号道路",4,392,434],
+      [58,"222号道路",7,72,81,122,125,223,419,42201,42301],
+      [59,"223号水路",3,279],
+      [59,"223号水路",7,73,129,130,223,224,226,456,457],
+      [59,"冠军之路",7,42,64,67,75,82,95,111,112,184,208,308,419],
+      [65,"225号道路",3,22],
+      [65,"225号道路",4,354,435],
+      [65,"225号道路",7,20,55,61,67,75,129,315,339],
+      [65,"226号水路",3,22,278,279],
+      [65,"226号水路",4,354],
+      [65,"226号水路",7,20,67,73,75,86,116,363,369],
+      [65,"227号道路",3,22],
+      [65,"227号道路",4,42,354],
+      [65,"227号道路",7,61,75,110,111,112,227,322,323],
+      [65,"228号道路",3,331],
+      [65,"228号道路",7,50,51,111,112,332,449,450],
+      [65,"严酷山",7,42,67,75,95,110,112,126,218,219,227,322,323],
+      [66,"1号道路",3,55001],
+      [66,"1号道路",4,550],
+      [66,"1号道路",7,504,506],
+      [66,"2号道路",7,504,506,509],
+      [66,"梦的遗址",7,504,509,517],
+      [67,"3号道路",3,55001],
+      [67,"3号道路",4,550],
+      [67,"3号道路",7,504,506,509,519,522],
+      [67,"泉源洞穴",7,524,527,550,55001],
+      [67,"3号道路（东）",3,55001],
+      [67,"3号道路（东）",4,550],
+      [67,"3号道路（东）",7,504,506,509,519,522],
+      [68,"矢车森林",3,495,548,55001],
+      [68,"矢车森林",4,546,550,570],
+      [68,"矢车森林",7,519,520,532,535,538,539,540,541,543,544],
+      [68,"矢车森林（东）",3,495,548,55001],
+      [68,"矢车森林（东）",4,546,550,570],
+      [68,"矢车森林（东）",7,519,520,532,535,538,539,540,541,543,544],
+      [69,"4号道路",7,551,554,559,592],
+      [69,"荒野名胜区",7,551,554,557,559,561],
+      [69,"古代城",7,551,552,562],
+      [70,"4号道路（北）",7,551,554,559,592],
+      [70,"16号道路",3,577],
+      [70,"16号道路",4,574],
+      [70,"16号道路",7,510,568,572],
+      [70,"5号道路",3,577],
+      [70,"5号道路",4,574],
+      [70,"5号道路",7,510,568,572],
+      [71,"帆巴吊桥",7,580],
+      [71,"冷冻仓库",7,507,532,572,582],
+      [72,"6号道路",3,55001],
+      [72,"6号道路",4,550],
+      [72,"6号道路",7,520,541,582,588,590],
+      [72,"6号道路（北）",3,55001],
+      [72,"6号道路（北）",4,550],
+      [72,"6号道路（北）",7,520,541,582,588,590],
+      [72,"电气石洞穴",7,525,595,597,599,602],
+      [72,"吹寄洞穴",7,525,527],
+      [73,"7号道路",7,505,520,523,590,613],
+      [73,"天堂之塔",7,605,607],
+      [73,"7号道路（北）",7,505,520,523,590,613],
+      [73,"罗斯山",7,525,527,533,613,615],
+      [74,"雪花湿地",7,536,616,618],
+      [74,"8号道路",7,536,616,618],
+      [74,"龙螺旋之塔",7,520,550,582,583,613,614,619,621,622,55001],
+      [75,"9号道路",3,577,578],
+      [75,"9号道路",4,574,575],
+      [75,"9号道路",7,510,569,572,624],
+      [75,"9号道路（东）",3,577,578],
+      [75,"9号道路（东）",4,574,575],
+      [75,"9号道路（东）",7,510,569,572,624],
+      [76,"10号道路",3,627],
+      [76,"10号道路",4,629],
+      [76,"10号道路",7,507,538,539,590,591,626],
+      [76,"冠军之路",7,497,500,503,525,527,550,619,627,629,631,632,633,55001],
+      [76,"冠军之路",7,497,500,503,525,527,550,619,627,629,631,632,633,55001],
+      [83,"11号道路",3,627,628,55001],
+      [83,"11号道路",4,550,629,630],
+      [83,"11号道路",7,55,118,207,335,336,418,588,591,624,625],
+      [83,"村庄桥",3,627,628,55001],
+      [83,"村庄桥",4,550,629,630],
+      [83,"村庄桥",7,55,318,335,336,400],
+      [83,"12号道路",3,11],
+      [83,"12号道路",4,14],
+      [83,"12号道路",7,78,127,191,206,214,415,421,520],
+      [83,"13号道路",7,42,90,98,114,120,277,278,279,337,338,359,370,426],
+      [83,"涟漪湾",7,90,223,278,279,363,370],
+      [83,"14号道路",3,55001],
+      [83,"14号道路",4,550],
+      [83,"14号道路",7,39,55,118,213,334,357,418,426,606,619,620],
+      [83,"15号道路",7,22,105,115,207,247,505,538,539],
+      [83,"白森林",3,39,43,114,127,183,187,191,270,285,300,315,333,427],
+      [83,"16号道路",3,577],
+      [83,"16号道路",4,574],
+      [83,"16号道路",7,510,568,572],
+      [83,"迷幻森林",3,548,55001],
+      [83,"迷幻森林",4,546,550],
+      [83,"迷幻森林",7,118,520,541,543,571],
+      [83,"巨人洞窟",7,35,42,60,61,86,114,124,132,215,221,225,277,337,338,359,375,426,525,550,55001],
+      [84,"2号道路",3,10,16,650,661],
+      [84,"2号道路",4,13,163,353],
+      [84,"2号道路",7,263,659,664],
+      [84,"白檀森林",3,10,11,661],
+      [84,"白檀森林",4,13,14,353,513],
+      [84,"白檀森林",7,25,511,664],
+      [84,"3号道路",3,16,661],
+      [84,"3号道路",4,163,167,425],
+      [84,"3号道路",7,118,129,183,283,399,412,659],
+      [84,"22号道路",3,83],
+      [84,"22号道路",4,353],
+      [84,"22号道路",7,54,118,129,206,318,399,400,659,667],
+      [85,"4号道路",3,165,415],
+      [85,"4号道路",4,43,167,353],
+      [85,"4号道路",7,280,300,669,66901],
+      [86,"5号道路",3,84],
+      [86,"5号道路",4,353],
+      [86,"5号道路",7,63,311,312,316,559,659,672,674,676],
+      [86,"6号道路",4,677,679],
+      [86,"6号道路",7,43,161,290,352,531,543],
+      [86,"巴尔法姆香殿",4,353],
+      [86,"巴尔法姆香殿",7,118,129,130,341],
+      [86,"7号道路",3,165,187,315,415,682,684],
+      [86,"7号道路",4,43,163,167,353],
+      [86,"7号道路",7,235,313,314,412,453,664,665,66902,66904],
+      [86,"串连地洞",7,41,293,307],
+      [87,"8号道路",4,90,120,425,686],
+      [87,"8号道路",7,72,276,278,320,325,335,336,359,371,557,619,688],
+      [87,"古香镇",4,211],
+      [87,"古香镇",7,72,116,320,369,370,557,688],
+      [87,"9号道路",4,43,425],
+      [87,"9号道路",7,449,551,694],
+      [87,"闪耀洞窟",7,66,95,104,111,115,303,337,338,527,597],
+      [87,"遥香市",4,211],
+      [87,"遥香市",7,72,95,116,117,320,369,370,557,688],
+      [88,"10号道路",3,193],
+      [88,"10号道路",4,43,228],
+      [88,"10号道路",7,133,209,299,561,587,622,701],
+      [88,"11号道路",3,396,397,539],
+      [88,"11号道路",4,43,228,353,538],
+      [88,"11号道路",7,29,30,32,33,296,297,434,702],
+      [88,"镜穴",7,122,202,302,524,527,577,597,703],
+      [88,"娑罗市",4,211],
+      [88,"娑罗市",7,72,170,171,223,224,370,594],
+      [89,"12号道路",4,120,170,214,425],
+      [89,"12号道路",7,72,131,179,222,241,278,417,557,688],
+      [89,"蔚蓝湾",4,120,425,686],
+      [89,"蔚蓝湾",7,72,79,102,223,278,441,557,594,688],
+      [90,"13号道路",3,128],
+      [90,"13号道路",4,43,228,425],
+      [90,"13号道路",7,50,51,74,75,218,328,443],
+      [90,"13号道路（北）",3,128],
+      [90,"13号道路（北）",4,43,228,425],
+      [90,"13号道路（北）",7,50,51,74,75,218,328,443],
+      [91,"14号道路",4,92,93,170,211],
+      [91,"14号道路",7,23,69,194,195,340,451,455,618,704],
+      [91,"香薰市",3,55001],
+      [91,"香薰市",4,170,211,550],
+      [91,"香薰市",7,60,61],
+      [92,"15号道路",3,55001],
+      [92,"15号道路",4,92,261,262,509,510,550],
+      [92,"15号道路",7,60,198,270,271,451,504,505,590,624],
+      [92,"16号道路",3,55001],
+      [92,"16号道路",4,43,228,550,708,710,71001,71002,71003],
+      [92,"16号道路",7,60,61,198,270,271,451,590],
+      [92,"荒废酒店",7,81,82,100,101,568,569,607],
+      [92,"冰结洞窟",7,61,93,124,220,221,582,613,614,615,712],
+      [92,"17号道路",3,74],
+      [92,"17号道路",4,361,478],
+      [92,"17号道路",7,215,225,459,460],
+      [94,"18号道路",3,305],
+      [94,"18号道路",4,246,247,425],
+      [94,"18号道路",7,74,75,324,532,533,631,632],
+      [94,"风絮镇",3,55001],
+      [94,"风絮镇",4,170,211,550],
+      [94,"风絮镇",7,60,61,270,271,418,419],
+      [94,"19号道路",4,92,93,170,211,452],
+      [94,"19号道路",7,24,69,70,186,194,195,207,339,588,616,618,704,705],
+      [94,"19号道路（西）",4,92,93,170,211,452],
+      [94,"19号道路（西）",7,24,69,70,186,194,195,207,339,588,616,618,704,705],
+      [95,"20号道路",3,123,127],
+      [95,"20号道路",4,92,167,570,571,708,709],
+      [95,"20号道路",7,39,164,185,574,575,590,591],
+      [95,"宝可梦村",4,92,167,353,354,570,571],
+      [95,"宝可梦村",7,61,132,270,271,568,569,590],
+      [95,"21号道路",3,333,334,55001],
+      [95,"21号道路",4,43,163,228,425,550],
+      [95,"21号道路",7,60,61,147,148,216,217,270,271,327],
+      [95,"冠军之路",7,21,22,61,62,74,75,108,168,227,621,633,634,635,714],
+      [95,"冠军之路（山顶）",7,21,22,61,62,74,75,108,168,227,621,633,634,635,714],
+      [101,"终结洞窟",7,27,28,74,75,168,213,304,305,632,714],
+      [101,"终结洞窟（深处）",7,27,28,74,75,168,213,304,305,632,714]],"zones":{"144":["kanto","双子岛",7],"145":["kanto","无人发电厂",7],"146":["kanto","炽热洞窟",7],"150":["kanto","华蓝洞窟",7],"151":["kanto","遥远的孤岛",7],"249":["johto","漩涡列岛",7],"250":["johto","铃铛塔",7],"251":["johto","桐树林",7],"377":["hoenn","沙漠遗迹",7],"378":["hoenn","小岛横穴",7],"379":["hoenn","古代墓穴",7],"382":["hoenn","海洋洞穴",7],"383":["hoenn","大地洞穴",7],"384":["hoenn","天空柱",7],"385":["hoenn","许愿山顶",7],"386":["hoenn","诞生之岛",7],"480":["sinnoh","睿智洞窟",7],"482":["sinnoh","立志洞窟",7],"483":["sinnoh","枪之柱",3],"484":["sinnoh","枪之柱",4],"485":["sinnoh","严酷山深处",7],"486":["sinnoh","雪峰神殿",7],"487":["sinnoh","归途洞窟",7],"488":["sinnoh","满月岛",7],"491":["sinnoh","新月岛",7],"492":["sinnoh","花之乐园",4],"494":["unova","自由庭园岛",7],"638":["unova","吹寄洞穴",7],"639":["unova","试练之室",7],"640":["unova","矢车森林",7],"643":["unova","龙螺旋之塔",3],"644":["unova","龙螺旋之塔",4],"645":["unova","丰饶之祠",7],"646":["unova","巨人洞窟",7],"647":["unova","雪花湿地",7],"648":["unova","雷文市音乐剧剧场",3],"649":["unova","P2实验室",7],"716":["kalos","闪焰队秘密基地",3],"717":["kalos","闪焰队秘密基地",4],"718":["kalos","终结洞窟",7],"719":["kalos","镜穴",7],"720":["kalos","奇楠市",7],"721":["kalos","17号道路",7],"48701":["sinnoh","毁坏的世界",7],"49201":["sinnoh","花之乐园",3],"64101":["unova","丰饶之祠",7],"64201":["unova","丰饶之祠",7],"64501":["unova","丰饶之祠",7],"64601":["unova","巨人洞窟",7],"64602":["unova","巨人洞窟",7],"64801":["unova","雷文市音乐剧剧场",4],"64901":["unova","P2实验室",7],"64902":["unova","P2实验室",7],"64903":["unova","P2实验室",7],"64904":["unova","P2实验室",7],"72001":["kalos","奇楠市",7]},"story":{"1":["关都 · 灰色徽章 · 大木博士的研究所 · 剧情选择","城都 · 白银山 · 大木博士的研究所 · 剧情选择","卡洛斯 · 密阿雷市 · 布拉塔诺博士的研究所 · 剧情选择"],"4":["关都 · 灰色徽章 · 大木博士的研究所 · 剧情选择","城都 · 白银山 · 大木博士的研究所 · 剧情选择","卡洛斯 · 密阿雷市 · 布拉塔诺博士的研究所 · 剧情选择"],"7":["关都 · 灰色徽章 · 大木博士的研究所 · 剧情选择","城都 · 白银山 · 大木博士的研究所 · 剧情选择","卡洛斯 · 密阿雷市 · 布拉塔诺博士的研究所 · 剧情选择"],"101":["城都 · 冰河徽章 · 火箭队基地 · 剧情遭遇"],"104":["关都 · 粉红徽章 · 宝可梦塔 · 剧情赠送"],"106":["关都 · 金色徽章 · 格斗道场 · 剧情选择"],"107":["关都 · 金色徽章 · 格斗道场 · 剧情选择"],"129":["关都 · 蓝色徽章 · 宝可梦中心（4号道路） · 剧情赠送"],"130":["城都 · 愤怒之湖 · 剧情遭遇"],"131":["卡洛斯 · 植物徽章 · 12号道路 · 剧情赠送"],"133":["关都 · 彩虹徽章 · 玉虹公寓 · 剧情赠送","城都 · 平原徽章 · 正辉的家 · 剧情赠送","神奥 · 遗迹徽章 · 家缘市 · 剧情赠送"],"137":["神奥 · 铺石徽章 · 帷幕市 · 剧情赠送"],"138":["关都 · 深红徽章 · 红莲岛研究所 · 化石复活"],"140":["关都 · 深红徽章 · 红莲岛研究所 · 化石复活"],"142":["关都 · 深红徽章 · 红莲岛研究所 · 化石复活"],"143":["关都 · 粉红徽章 · 12号道路 · 剧情遭遇","卡洛斯 · 巴尔法姆香殿 · 7号道路 · 剧情遭遇"],"147":["城都 · 升龙徽章 · 龙之洞 · 剧情赠送"],"152":["城都 · 飞翼徽章 · 空木博士的研究所 · 剧情选择"],"155":["城都 · 飞翼徽章 · 空木博士的研究所 · 剧情选择"],"158":["城都 · 飞翼徽章 · 空木博士的研究所 · 剧情选择"],"172":["城都 · 平原徽章 · 34号道路培育屋 · 剧情蛋（随机）"],"173":["城都 · 平原徽章 · 34号道路培育屋 · 剧情蛋（随机）"],"174":["城都 · 平原徽章 · 34号道路培育屋 · 剧情蛋（随机）"],"175":["城都 · 飞翼徽章 · 空木博士的助手 · 剧情蛋","神奥 · 森林徽章 · 百代市 · 剧情蛋"],"185":["城都 · 雾徽章 · 36号道路 · 剧情遭遇"],"213":["城都 · 冲击徽章 · 湛蓝市的民宅 · 剧情赠送"],"233":["城都 · 满金市游戏城 · 2400 代币"],"236":["城都 · 平原徽章 · 34号道路培育屋 · 剧情蛋（随机）","城都 · 愤怒之湖 · 擂钵山 · 剧情赠送"],"238":["城都 · 平原徽章 · 34号道路培育屋 · 剧情蛋（随机）"],"239":["城都 · 平原徽章 · 34号道路培育屋 · 剧情蛋（随机）"],"240":["城都 · 平原徽章 · 34号道路培育屋 · 剧情蛋（随机）"],"243":["烧焦塔 · 游走事件"],"244":["烧焦塔 · 游走事件"],"245":["烧焦塔 · 游走事件"],"252":["丰缘 · 原石徽章 · 小田卷博士的研究所 · 剧情选择"],"255":["丰缘 · 原石徽章 · 小田卷博士的研究所 · 剧情选择"],"258":["丰缘 · 原石徽章 · 小田卷博士的研究所 · 剧情选择"],"298":["培育屋 · 孵化玛力露家族的蛋"],"345":["丰缘 · 平衡徽章 · 得文公司 · 化石复活"],"347":["丰缘 · 平衡徽章 · 得文公司 · 化石复活"],"349":["丰缘或神奥 · 特定路段每日轮换，请查看当天图鉴"],"351":["丰缘 · 羽毛徽章 · 天气研究所 · 剧情赠送"],"360":["培育屋 · 孵化果然翁家族的蛋"],"374":["丰缘 · 心灵徽章 · 大吾的家 · 剧情赠送"],"380":["南方孤岛 · 游走事件"],"381":["南方孤岛 · 游走事件"],"387":["神奥 · 煤炭徽章 · 心齐湖 · 剧情选择"],"390":["神奥 · 煤炭徽章 · 心齐湖 · 剧情选择"],"393":["神奥 · 煤炭徽章 · 心齐湖 · 剧情选择"],"406":["培育屋 · 孵化毒蔷薇家族的蛋"],"408":["神奥 · 煤炭徽章 · 黑金炭坑博物馆 · 化石复活"],"410":["神奥 · 煤炭徽章 · 黑金炭坑博物馆 · 化石复活"],"420":["神奥 · 甜甜蜜树 · 地点按日轮换"],"433":["培育屋 · 孵化风铃铃家族的蛋"],"438":["培育屋 · 孵化树才怪家族的蛋"],"439":["培育屋 · 孵化魔墙人偶家族的蛋"],"440":["培育屋 · 孵化吉利蛋家族的蛋"],"442":["神奥 · 铺石徽章 · 灵魂之塔 · 剧情遭遇"],"446":["培育屋 · 孵化卡比兽家族的蛋","神奥 · 甜甜蜜树 · 地点按日轮换"],"447":["神奥 · 三座湖 · 钢铁岛 · 剧情蛋"],"448":["卡洛斯 · 植物徽章 · 精练之塔 · 剧情赠送"],"458":["培育屋 · 孵化巨翅飞鱼家族的蛋"],"460":["卡洛斯 · 超能徽章 · 冰结洞窟 · 剧情遭遇"],"474":["神奥 · 帷幕市游戏城 · 3000 代币"],"479":["神奥 · 森林徽章 · 森之洋馆的电视 · 剧情遭遇"],"481":["心齐洞窟 · 游走事件"],"489":["培育屋 · 孵化玛纳霏家族的蛋"],"490":["神奥 · 先在培育屋孵化 20 颗蛋，再完成后续任务"],"493":["神奥 · 周五世界首领团体战"],"495":["合众 · 三元徽章 · 鹿子镇 · 剧情选择"],"498":["合众 · 三元徽章 · 鹿子镇 · 剧情选择"],"501":["合众 · 三元徽章 · 鹿子镇 · 剧情选择"],"515":["卡洛斯 · 白檀森林 · 下雨或雷暴"],"529":["合众 · 尘土飞扬现象"],"530":["合众 · 尘土飞扬现象"],"556":["合众 · 雷文市游戏城 · 1000 代币"],"564":["合众 · 基础徽章 · 七宝博物馆 · 化石复活"],"566":["合众 · 基础徽章 · 七宝博物馆 · 化石复活"],"585":["合众 · 喷射徽章 · 6号道路 · 春季"],"610":["合众 · 喷射徽章 · 吹寄洞穴 · 剧情遭遇"],"636":["合众联盟后 · 大晴天去荒野名胜区寻找剧情蛋"],"641":["7号道路 · 游走事件"],"642":["7号道路 · 游走事件"],"650":["卡洛斯 · 虫虫徽章 · 朝香镇 · 剧情选择"],"653":["卡洛斯 · 虫虫徽章 · 朝香镇 · 剧情选择"],"656":["卡洛斯 · 虫虫徽章 · 朝香镇 · 剧情选择"],"690":["卡洛斯 · 岩壁徽章 · 8号道路、古香镇或遥香市 · 下雨、雷暴或大晴天"],"692":["卡洛斯 · 岩壁徽章 · 8号道路、古香镇或遥香市 · 下雨、雷暴或大晴天"],"696":["卡洛斯 · 岩壁徽章 · 闪耀洞窟 · 剧情选择"],"698":["卡洛斯 · 岩壁徽章 · 闪耀洞窟 · 剧情选择"],"707":["卡洛斯 · 密阿雷市游戏城 · 1200 代币"],"20120":["城都 · 阿露福遗迹 · 下雨或雷暴"],"20121":["城都 · 阿露福遗迹 · 下雨或雷暴"],"20122":["城都 · 阿露福遗迹 · 下雨或雷暴"],"20123":["城都 · 阿露福遗迹 · 下雨或雷暴"],"20124":["城都 · 阿露福遗迹 · 雷暴"],"20125":["城都 · 阿露福遗迹 · 雷暴"],"20126":["城都 · 阿露福遗迹 · 雷暴"],"20127":["城都 · 阿露福遗迹 · 雷暴"],"35101":["培育屋 · 在大晴天时孵化飘浮泡泡的蛋"],"35102":["培育屋 · 在下雨或雷暴时孵化飘浮泡泡的蛋"],"35103":["培育屋 · 在下雪时孵化飘浮泡泡的蛋"],"38601":["丰缘 · 诞生之岛 · 船票及对应周的轮换形态"],"38602":["丰缘 · 诞生之岛 · 船票及对应周的轮换形态"],"38603":["丰缘 · 诞生之岛 · 船票及对应周的轮换形态"],"41201":["神奥 · 甜甜蜜树 · 地点按日轮换"],"41202":["神奥 · 甜甜蜜树 · 地点按日轮换"],"42101":["合众 · 巨人洞窟 · 12号道路 · 大晴天"],"47901":["神奥 · 严酷山 · 227号道路 · 剧情遭遇"],"47902":["神奥 · 湿地徽章 · 213号道路 · 剧情遭遇"],"47903":["神奥 · 冰河徽章 · 217号道路 · 剧情遭遇"],"47904":["神奥 · 森林徽章 · 山谷发电厂 · 剧情遭遇"],"47905":["神奥 · 湿地徽章 · 自豪的后院 · 剧情遭遇"],"49301":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49302":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49303":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49304":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49305":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49306":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49307":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49308":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49309":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49310":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49311":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49312":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49313":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49314":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49315":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"49316":["先获得阿尔宙斯，再给予对应属性的石板。每种形态限一只"],"52101":["留意高傲雉鸡家族的雌性形态，普通形态不能直接视作本形态"],"58501":["合众 · 喷射徽章 · 6号道路 · 夏季"],"58502":["合众 · 喷射徽章 · 6号道路 · 秋季"],"58503":["合众 · 喷射徽章 · 6号道路 · 冬季"],"59201":["留意轻飘飘家族的雌性形态，普通形态不能直接视作本形态"],"59301":["留意胖嘟嘟家族的雌性形态，普通形态不能直接视作本形态"],"66601":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66602":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66603":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66604":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66605":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66606":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66607":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66608":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66609":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66610":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66611":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66612":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66613":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66614":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66615":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66616":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66617":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66618":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66619":["卡洛斯 · 花纹随地区变化，其他花纹可尝试交换"],"66801":["留意火炎狮家族的雌性形态，普通形态不能直接视作本形态"],"66903":["卡洛斯 · 巴尔法姆香殿 · 7号道路 · 下雨"],"67003":["卡洛斯 · 巴尔法姆香殿 · 7号道路 · 下雨"],"67601":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"67602":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"67603":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"67604":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"67605":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"67606":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"67607":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"67608":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"67609":["卡洛斯 · 5号道路可找多丽米亚，造型取决于口味组合"],"71501":["每周 Mega 团战 · 华蓝洞窟 · 需有超梦本体"],"71502":["每周 Mega 团战 · 华蓝洞窟 · 需有超梦本体"],"73801":["每周 Mega 团战 · 南方孤岛 · 需有拉帝亚斯本体"],"73811":["每周 Mega 团战 · 南方孤岛 · 需有拉帝欧斯本体"],"73821":["每周 Mega 团战 · 觉醒祠堂 · 需有盖欧卡本体"],"73831":["每周 Mega 团战 · 觉醒祠堂 · 需有固拉多本体"],"73841":["每周 Mega 团战 · 天空柱 · 需有烈空坐本体"],"77191":["每周 Mega 团战 · 镜穴 · 需有蒂安希本体"]},"book":[103,589,464,609,250,72481,64602,70031,697,437,445,55501,382,435],"tested":24480440,"hints":{"3":["妙蛙种子","关都 · 灰色徽章 · 常青森林（早晨 / 白天）","16 级妙蛙草，32 级妙蛙花。","先留异色，等配套的进化石。"],"89":["臭泥","关都 · 深红徽章 · 宝可梦屋","38 级进化。关都 · 金色徽章 · 火箭队基地也能刷。","获取早，适合临时补位。和坦克臭鼬先练一只就好。"],"103":["蛋蛋","关都 · 粉红徽章 · 狩猎地带","叶之石进化。也能去城都 · 冲击徽章 · 38号道路。","首批培养。和独角犀牛同地刷，单只测试中对固拉多、梦幻很有帮助。"],"130":["鲤鱼王","城都 · 愤怒之湖","20 级进化成暴鲤龙。","常规形态和 Mega 分开评估，后者的平均表现明显更高。"],"248":["幼基拉斯","城都 · 白银山，或卡洛斯 · 冰山徽章 · 18号道路（夜间）","30 级沙基拉斯，55 级进化成班基拉斯。","不占 Mega 位。本体表现很好，建议先抓异色，后续再转 Mega。"],"250":["凤王","城都 · 铃铛塔","先拥有雷公、炎帝、水君。可用非异色开荒，挑战更高阶后再追异色。","第一只重点养的传说。和焰白酋雷姆轮换，优先看谁更早到手。"],"282":["拉鲁拉丝","神奥 · 遗迹徽章 · 208号道路","20 级奇鲁莉安，30 级沙奈朵。","可作为打龙系的候选，通用投入顺序在核心四只之后。"],"382":["盖欧卡","丰缘 · 海洋洞穴","按游戏内区域要求推进水、冰属性收集。先用常规盖欧卡，预留 Mega 位。","补雷吉洛克和部分火系对局。与凤王、焰白酋雷姆三选一。"],"435":["臭鼬噗","神奥 · 遗迹徽章 · 206号道路（夜间）","34 级进化。白天可在卡洛斯 · 战斗徽章 · 11号道路找。","补胡帕和达克莱伊。只想先练一只毒系时，也可以看手上的臭臭泥。"],"437":["铜镜怪","神奥 · 铺石徽章 · 随意遗迹","33 级进化。神奥 · 遗迹徽章 · 迷幻洞窟也能刷，还能同时找圆陆鲨。","单只表现和椰蛋树接近，补胡帕和哲尔尼亚斯。主队有骑士蜗牛时可晚些升满。"],"445":["圆陆鲨","神奥 · 遗迹徽章 · 迷幻洞窟","24 级尖牙陆鲨，48 级烈咬陆鲨。也可去卡洛斯 · 电压徽章 · 13号道路，沙暴时权重更高。","卡雷公、席多蓝恩时优先。这里测试的是常规形态，无需占 Mega 位。"],"464":["独角犀牛","关都 · 粉红徽章 · 狩猎地带","42 级成为钻角犀兽，再用护具。也能去丰缘 · 送神山 · 狩猎地带。","补电系和飞行系对局。打闪电鸟、雷电云时尤其值得带。"],"477":["夜巡灵","丰缘 · 送神山","37 级彷徨夜灵，再用灵界之布。","少见宝石的备选，和已有幽灵系错开投入。"],"483":["帝牙卢卡","神奥 · 时间裂缝（白天）","先有由克希、艾姆利多、亚克诺姆，并找到天冠山的金刚宝珠。","传说第三选择。单只表现很强，需要补钢、龙时再投入。"],"589":["盖盖虫","合众 · 喷射徽章 · 6号道路","把小嘴蜗放进队伍，再让盖盖虫升级。小嘴蜗可在合众 · 龙螺旋之塔 · 雪花湿地找。","补钢和虫。想同时碰到两种，可去卡洛斯 · 冰山徽章 · 19号道路。"],"609":["烛光灵","合众 · 冰柱徽章 · 天堂之塔","41 级变成灯火幽灵，再用暗之石。","针对勾帕路翁和部分钢系精英。与超甲狂犀搭配比再堆一只同定位成员更合适。"],"644":["捷克罗姆","合众 · 龙螺旋之塔（夜间）","先通关合众联盟并在古代城找到黑暗石。","获取酋雷姆的重要前置，也能用来补水系对局。"],"697":["宝宝暴龙","卡洛斯 · 岩壁徽章 · 闪耀洞窟","剧情化石二选一。建议选宝宝暴龙，白天到 39 级进化。地下卡洛斯化石需先登记该家族。","专门对付炎帝和凤王。先把化石选对，稀有宝石可以等到卡关再投。"],"55501":["达摩狒狒（达摩模式）","合众 · 古代城 · 荒野名胜区（沙暴）","该路段的沙暴遇敌表有达摩模式。火红不倒翁通常升级只会得到常规达摩狒狒。","盖诺赛克特的好选择。要看清形态，两个形态分开评分。"],"64602":["焰白酋雷姆","合众 · 巨人洞窟","先有莱希拉姆和捷克罗姆以获取酋雷姆。拥有酋雷姆并通过莱希拉姆精英Ⅰ后，追焰白形态。","第一只传说替补。与凤王轮换，优先打烈空坐、土地云。不能和莱希拉姆同队。"],"70031":["妙蛙种子","关都 · 灰色徽章 · 常青森林（早晨 / 白天）","16 级妙蛙草，32 级妙蛙花。完成卡洛斯后，可在关都常青森林刷家族掉落的进化石。","第二个 Mega。配合焰白酋雷姆或凤王，补代拉基翁、哲尔尼亚斯等对局。"],"71301":["鲤鱼王","城都 · 愤怒之湖","20 级暴鲤龙。进化石来源为城都 · 愤怒之湖的雷暴章节团战，需等对应团战开放。","第二高分的单 Mega。缺班基拉斯时可顶上，已有超级班基拉斯时先补超级妙蛙花。"],"72481":["幼基拉斯","城都 · 白银山，或卡洛斯 · 冰山徽章 · 18号道路（夜间）","30 级沙基拉斯，55 级班基拉斯。完成卡洛斯后，野外遇到该家族有机会获得对应进化石。异色需要闪光进化石。","首个 Mega。先把班基拉斯练起来，转 Mega 保留阶数。没有石头时，本体也有很高的通用收益。"],"73821":["盖欧卡","卡洛斯通关后 · 每周 Mega 团战 · 觉醒祠堂","先有盖欧卡，再等原始盖欧卡的每周团战开放。","单只增益很高，同时占用传说和 Mega 两个位置。对应至尊宝石很贵，适合后期专项投入。"]},"candidates":[[73821,42.6,26.4,14.2,43.6,31.1,66,1,46,13,67],
+      [250,40.1,29.5,19.6,41.1,29.1,58,1,13,41,15],
+      [64602,40,29,17,40.6,32.4,58,1,0,42,46],
+      [483,38.6,21.2,11.4,39,33,57,1,62,51,43],
+      [643,36,19.9,10.5,36.7,27.9,59,1,13,28,49],
+      [48701,34.2,15,7.1,34.8,26.8,60,1,46,4,61],
+      [64601,33.9,22.3,12,34.1,32.6,49,1,0,41,51],
+      [72481,33.9,24.2,14.3,34.4,27.6,49,1,15,44,14],
+      [382,33.8,18.3,9.2,34.3,28.4,59,1,46,67,21],
+      [487,32.9,13.9,6.7,33.5,25.7,60,1,61,4,46],
+      [73841,32.6,19.4,10.6,32.7,31.2,53,1,46,30,60],
+      [71301,32.5,18.4,8.7,32.7,30.6,49,1,15,44,13],
+      [717,31.2,17.8,9.2,31.5,27.8,49,1,15,44,4],
+      [73831,31.2,19,11.1,31.6,25.7,50,1,13,28,31],
+      [484,30.1,16,7.6,30.3,27,51,1,46,67,21],
+      [73801,29.8,14.1,7.1,30.1,25.9,54,1,46,35,4],
+      [70031,28.9,23,11.6,29.8,19,47,1,49,40,35],
+      [644,28.8,17.3,9.5,28.9,27.1,42,1,46,41,0],
+      [486,28.7,14.6,6.7,29.4,21.2,54,1,51,17,64],
+      [74451,28,14.1,7.7,28,27.5,49,1,21,38,59],
+      [72821,27.8,18.8,8.7,29.1,13.4,45,1,62,60,63],
+      [73341,27.8,19,9.2,28.3,22.1,53,1,30,55,48],
+      [71502,27.5,14.7,7.6,28.1,21.5,46,1,35,60,28],
+      [73811,27.4,12.7,6.3,27.6,25.4,49,1,46,35,4],
+      [72601,26.5,13,6.5,27.3,17.6,46,1,13,21,10],
+      [71811,26.2,15.1,7,26.3,24.6,40,1,46,0,41],
+      [73761,25.7,15.5,9.1,25.2,31.9,42,1,43,65,40],
+      [716,25.1,13.1,7.7,24.7,29.7,42,1,48,55,45],
+      [646,24.7,12.5,6.1,24.3,29.2,41,1,50,36,0],
+      [72081,24.5,14.4,6.7,24.8,21.5,44,1,43,65,40],
+      [437,24.4,14.2,6.2,25.5,11.4,43,1,43,65,57],
+      [103,24.3,15.8,7.2,25.5,11.1,39,1,4,11,8],
+      [485,24.3,13,7.1,24.3,24.4,41,1,13,49,50],
+      [71501,24.1,16.1,10,24.6,18.7,36,1,9,26,28],
+      [248,24.1,13.4,5.4,24.6,18.5,41,1,15,44,14],
+      [77191,23.2,15,7.7,23.1,23.8,36,1,41,51,2],
+      [249,22.7,12,6,22.6,24.2,38,1,60,30,67],
+      [589,22.5,13.7,5.7,22.5,22.9,32,1,62,56,33],
+      [49316,22.5,11.8,7.3,21.7,31.5,40,0,43,65,26],
+      [384,22.5,11.2,6.5,22.1,26.5,38,1,46,30,35],
+      [55501,22.4,11.8,5.8,22.6,19.7,35,1,13,28,31],
+      [72141,22.2,13.6,8.7,22.4,20.2,40,1,48,26,29],
+      [244,22.2,13.6,8,22.2,22.3,38,0,13,9,31],
+      [89,22,12.7,6,22.4,18.1,37,1,40,41,0],
+      [49315,22,10.8,5.2,21.6,27,35,0,15,14,4],
+      [49313,21.7,7.9,4.5,21.3,25.6,39,0,4,60,3],
+      [72121,21.1,12.2,6.3,20.8,24.4,36,1,33,40,49],
+      [435,20.9,12.1,7.3,21.1,18.4,39,1,4,7,57],
+      [385,20.8,12,6.2,20,29.2,36,0,43,65,40],
+      [64904,20.7,11,5.8,20,29,35,0,50,45,7],
+      [74601,20.6,12.4,7,20.3,24.3,31,1,42,66,50],
+      [477,20.2,10.2,5,20.8,13.2,36,1,4,47,34],
+      [74751,19.9,13.5,7.9,20.1,17.6,30,0,28,29,17],
+      [150,19.8,9.6,4.7,19.9,19.1,36,1,29,60,34],
+      [494,19.5,11,5.2,19.5,19.5,38,0,13,28,9],
+      [49305,19.5,10.8,5.6,18.8,26.7,29,0,42,51,64],
+      [131,19.2,10.2,3.6,20,10.8,31,1,67,51,64],
+      [282,19.1,12,4.5,20.2,7.4,27,1,62,60,55],
+      [442,19,10.5,3.7,20.5,2.4,28,1,4,33,61],
+      [378,18.9,8.2,3.4,18.8,19.8,34,0,51,0,41],
+      [655,18.8,9.6,5.1,19.1,15.9,29,1,28,13,10],
+      [376,18.5,9.3,3.9,17.6,28.4,32,1,65,43,26],
+      [3,18.4,14.9,6,19.4,7.4,25,1,49,40,35],
+      [73731,18.4,8.7,5.1,17.7,25.4,32,0,30,20,19],
+      [71421,18.3,11.9,5.1,18.4,17.3,28,0,2,41,58],
+      [73061,18.1,8.7,5.4,17.4,25.9,31,0,43,65,26],
+      [648,18.1,10.8,4.6,18.9,8.7,30,0,57,21,4],
+      [70801,17.9,10.1,5.9,17.5,22.3,30,0,67,29,32],
+      [518,17.8,9.1,3.1,19,4.1,33,1,28,67,29],
+      [609,17.6,9,4.6,18,13.2,26,1,28,13,30],
+      [70941,17.5,10.1,4.3,17.7,14.8,26,0,40,30,50],
+      [49312,17.4,9.4,4.7,16.8,24,28,0,41,2,1],
+      [464,17.4,10,3.6,17.8,13.4,29,1,38,0,59],
+      [70062,17.4,9.8,5,17.1,20.6,26,0,13,28,49],
+      [719,16.9,8.8,4.2,17.1,15.1,32,0,41,51,2],
+      [49304,16.8,7.6,3.7,15.9,27.9,28,0,41,37,58],
+      [709,16.1,8.1,5.1,16.4,13.2,30,1,35,12,11],
+      [462,16.1,6.8,2.7,15.7,20.2,27,1,41,43,58],
+      [73231,16.1,7.1,3.1,16.2,14.8,26,0,13,31,21],
+      [72001,16.1,7.4,3.9,15.8,19.2,23,0,4,15,61],
+      [383,16,10.2,5.6,15.6,20.4,27,0,21,52,29],
+      [49311,15.9,7,4.3,16,15.6,27,0,7,4,49],
+      [49302,15.9,6.7,4.2,15.2,23.4,26,0,67,21,46],
+      [64903,15.8,8.1,3.3,15,24.8,30,0,45,7,4],
+      [49314,15.5,5.2,3,14.9,22,26,0,46,21,19],
+      [289,15.3,6.6,3,14.3,26.8,21,1,69,17,18],
+      [64901,15.3,7.8,3.5,14.1,28.1,25,0,45,7,4],
+      [73541,15.2,7.3,4.6,15.4,13.4,28,0,55,47,44],
+      [49310,15.1,5.1,3.6,14.1,25.6,31,0,29,60,17],
+      [64501,14.9,7.8,3.8,14.3,22,26,0,28,38,8],
+      [687,14.8,9,3.4,15.7,4.2,25,1,4,61,3],
+      [691,14.7,6.1,2.5,15.2,9,25,1,46,50,0],
+      [381,14.4,4.7,2,14.3,15.4,25,0,46,35,4],
+      [635,14.3,6,2.7,13.5,23.8,24,1,57,15,32],
+      [409,14.3,9,3.6,14.7,9.9,21,1,41,1,2],
+      [70061,14.3,7,3.3,13.9,18.4,21,0,49,31,50],
+      [445,14.2,6.5,2.9,13.5,21.3,20,1,21,52,32],
+      [649,14,7.2,3.2,12.9,25.9,25,0,45,7,4],
+      [380,13.9,4.6,2.3,13.8,14.8,20,0,35,46,16],
+      [64902,13.9,7,3.1,12.8,25.9,25,0,45,7,4],
+      [144,13.8,7.6,3.8,13.2,21.2,25,0,50,64,51],
+      [62,13.4,9.8,3.9,13.8,8.8,23,1,21,17,48],
+      [591,13.4,8.2,3.1,14.7,-1.1,18,1,49,40,35],
+      [97,13.4,6.6,4,14.8,-3.3,23,0,3,4,15],
+      [338,13.2,8,3.1,14.6,-3.5,24,0,32,1,5],
+      [452,13.1,8,4.3,13.1,14.1,20,0,4,7,44],
+      [465,13.1,9.7,3.2,13.6,7.9,22,0,8,29,11],
+      [49301,13,5.2,3.5,12.4,20.4,21,0,13,31,21],
+      [182,13,6.7,3.9,13.2,10.8,21,1,11,67,12],
+      [720,13,7.8,4.2,13.2,10.9,21,0,15,4,61],
+      [143,12.9,4.8,2.4,13.2,9.7,22,1,17,21,9],
+      [317,12.9,6.4,3.7,13.7,4,24,0,40,41,0],
+      [49308,12.7,5.9,4.4,12.3,17,24,0,21,8,17],
+      [49309,12.7,5,3.6,11.8,22.9,19,0,60,49,11],
+      [31,12.6,7,2.5,12.8,10.1,20,0,29,40,38],
+      [186,12.6,8.1,2.5,13.5,1.7,20,0,21,67,32],
+      [260,12.5,4.4,2.2,13.1,5.8,18,0,21,8,23],
+      [130,12.5,4.1,2.9,11.5,23,20,1,67,23,18],
+      [45,12.3,6.3,2.4,13,3.7,19,0,35,49,40],
+      [491,12.3,7.7,3,13.1,2.6,22,0,44,57,14],
+      [149,12.2,4.1,2.6,12.4,11,20,1,30,19,20],
+      [416,12,6.2,3.7,12.5,6.5,22,0,30,49,45],
+      [639,11.9,7.1,3.9,11.6,15.4,26,0,48,22,5],
+      [124,11.8,8.2,2.9,13.3,-5,21,1,63,61,16],
+      [245,11.8,5.1,2.7,10.8,23.1,18,0,67,21,39],
+      [72291,11.5,4.6,2.8,10.7,20.9,23,0,13,15,31],
+      [645,11.5,6,3.3,10.5,22.9,21,0,28,17,8],
+      [334,11.5,7.8,2.4,12.2,3.5,20,0,30,67,35],
+      [721,11.5,5.3,2.7,11,16.7,22,0,13,53,21],
+      [697,11.4,5.8,3.3,11,16.6,17,0,5,2,0],
+      [70091,11.3,4.9,2.1,10.6,20.1,21,0,67,21,46],
+      [475,11.3,9.6,3.4,12.4,-1.3,18,0,17,9,21],
+      [356,11.3,5.2,3.1,11.5,9.2,17,0,34,17,47],
+      [154,11.3,5.9,2.8,11.2,12,20,0,66,12,11],
+      [598,11.3,5.7,2.1,10.6,18.9,27,1,65,12,43],
+      [530,11.2,4.4,1.5,11.1,11.5,19,0,43,65,13],
+      [471,11.1,5.1,2.4,10.1,22.8,21,0,42,51,64],
+      [73021,11.1,6,3.1,11.7,4,13,0,4,33,60],
+      [569,11.1,5.4,2,11.7,3.4,20,0,40,41,0],
+      [365,11,5,2.2,10.2,20.2,19,1,67,51,64],
+      [560,10.6,5,1.4,10.7,9.7,18,0,48,44,14],
+      [212,10.6,5.1,1.7,10.1,16.7,24,1,45,55,7],
+      [623,10.6,4.5,3.4,10.8,8.1,21,0,29,21,47],
+      [337,10.5,7.3,2.5,12.2,-8.8,22,0,32,23,53],
+      [73031,10.5,4.7,2.7,10.2,14.5,22,0,55,56,25],
+      [675,10.5,5.3,2.3,10.6,9.7,20,0,44,48,57],
+      [72571,10.5,7.9,3.5,10.3,12.3,22,0,48,9,10],
+      [112,10.3,4.8,2.6,10.6,7,19,0,59,5,38],
+      [71151,10.2,4.6,2,9.3,21.2,19,0,18,19,20],
+      [34,10.2,5.1,1.7,10.2,9.8,18,0,29,38,40],
+      [49307,10.1,4.3,2.8,8.8,25.4,19,0,40,49,50],
+      [647,10.1,6.9,4,9.7,14.5,21,0,67,48,21],
+      [576,10,5.9,1.2,11.5,-7.1,16,0,60,67,44],
+      [706,9.9,3.6,0.5,9.7,12.6,19,0,12,46,18],
+      [146,9.8,6.5,3.2,8.8,22,17,0,28,49,30],
+      [468,9.6,4.9,2.4,9.9,6.2,18,0,48,42,18],
+      [373,9.6,4.1,2.5,8.7,19.5,14,1,30,20,35],
+      [64801,9.5,7.4,2.7,9.7,6.7,18,0,48,17,26],
+      [493,9.4,2,1.7,8.3,21.9,12,1,17,21,69],
+      [407,9.4,5.8,1.7,9.7,5.9,17,0,49,40,35],
+      [461,9.4,3.3,3,8.5,19.5,20,0,57,44,15],
+      [492,9.2,4.9,2.4,8.9,13.7,15,0,11,8,12],
+      [49303,9.2,4.2,2.8,8.4,18.1,19,0,11,8,54],
+      [181,9.2,3.8,1.7,8.8,14.2,15,0,41,58,37],
+      [369,9.2,6.4,2.1,9,11,18,0,53,1,5],
+      [625,9.1,4.5,1.8,9.2,8.4,23,0,15,14,57],
+      [195,9.1,4.9,2.8,9.3,6.7,12,0,21,52,8],
+      [226,9,3.1,1.4,9.4,5.4,12,0,67,11,35],
+      [199,9,2.5,1.9,8.7,12.6,14,0,35,67,32],
+      [526,9,4.8,2.7,9,8.6,21,0,5,58,1],
+      [377,9,5.4,2.6,8.5,14.8,20,0,5,58,22],
+      [476,9,4.9,1.7,9.5,3.1,17,0,2,65,26],
+      [478,9,4.6,3.8,8.6,12.9,17,0,42,39,64],
+      [395,8.9,3.7,1.4,8.7,11.8,19,1,43,65,25],
+      [74481,8.6,6.6,4.2,7.9,16.6,15,1,26,65,43],
+      [145,8.6,3.5,2.1,7.7,19,18,0,41,58,37],
+      [718,8.6,2.3,0.6,8.1,14,16,0,21,32,20],
+      [490,8.5,4.6,0.9,8.4,10.4,14,0,67,21,8],
+      [71271,8.5,6.3,4,7.4,20.9,15,0,30,49,45],
+      [73,8.4,6.3,1.9,8.9,2.9,12,1,40,54,9],
+      [286,8.3,7.3,2.5,8.9,2,13,1,48,17,22],
+      [637,8.3,3.8,3,8.3,8.7,17,0,13,49,28],
+      [553,8.3,4,1.6,7.7,15,17,0,52,44,57],
+      [379,8.3,2.8,1.9,7.3,18.7,17,0,65,43,26],
+      [38,8.2,4,2.4,8.7,2,14,0,13,10,9],
+      [36,8.1,4.2,1.3,8.5,2.7,9,0,48,18,56],
+      [251,7.9,4.7,3,7.1,16.5,18,0,11,12,66],
+      [80,7.9,2.8,2.8,7.1,16.7,15,0,67,29,32],
+      [164,7.8,4.7,1.8,9.4,-9.8,13,0,67,50,11],
+      [197,7.7,2.4,1,9.3,-9.9,16,0,44,57,15],
+      [76,7.7,3.5,1,7.9,5.7,18,1,59,5,38],
+      [72541,7.7,4.5,2.6,7,16.2,14,0,11,46,20],
+      [699,7.4,3.4,1.1,8.4,-3.7,19,0,51,64,1],
+      [110,7.4,4.1,2,7.9,1.7,14,0,40,30,41],
+      [500,7.4,3,2.6,7.3,8.8,18,0,9,10,48],
+      [49306,7.3,4.9,3.6,6.3,18.1,20,0,48,8,22],
+      [454,7.2,3.8,1.5,7,9.5,9,0,48,8,29],
+      [94,7.1,4.6,2.2,7.6,1.8,8,1,40,30,50],
+      [230,7.1,3.2,0.7,6.4,15.5,15,0,21,67,53],
+      [306,6.9,3.4,1.9,6.8,8.1,19,0,43,65,1],
+      [563,6.9,2.7,3.1,6.5,11.2,12,0,8,17,29],
+      [346,6.8,2.3,0.7,7.1,2.6,9,0,2,38,59],
+      [71103,6.6,2.5,1.4,6.9,3.1,8,0,29,66,12],
+      [614,6.4,2.3,1.7,6.1,10.4,20,0,69,64,9],
+      [561,6.3,4,2.3,7,-1.7,10,1,30,34,60],
+      [549,6.3,5.8,1.8,6.8,0.6,8,0,11,8,67],
+      [593,6.3,1.2,1.1,5.7,12.1,13,0,67,32,28],
+      [47903,6.2,1.6,1.3,5.3,16.5,17,0,64,51,0],
+      [214,6.1,3.8,1.9,5.6,12.5,15,0,48,17,45],
+      [59301,6.1,0.9,1,5.7,10.9,11,0,67,32,28],
+      [683,6,3.3,0.3,6.3,3.4,12,0,48,56,18],
+      [73621,5.8,3.9,1.7,4.7,18.4,17,0,64,51,39],
+      [171,5.7,0.4,0.1,5.4,9.2,13,0,46,41,58],
+      [185,5.7,2.8,1.7,6.2,-0.2,17,0,5,58,37],
+      [534,5.6,4,1.7,4.9,14.6,15,0,48,22,29],
+      [615,5.5,4.1,0.6,6.4,-5.2,14,0,0,63,56],
+      [142,5.5,3.6,1.5,5.6,4.8,10,0,2,58,41],
+      [75311,5.5,0.9,2,4.2,19.5,13,0,19,20,69],
+      [59,5.5,2.7,1.4,4.2,20,13,0,9,13,10],
+      [24,5.3,2.8,0.8,6.2,-4.1,12,0,40,41,0],
+      [547,5.3,3.9,2.1,5.4,4.5,12,0,24,18,48],
+      [211,5.3,3.7,1.9,5.4,4,9,0,54,40,12],
+      [348,5.2,2.4,1.3,5.3,4.9,15,0,2,45,1],
+      [473,5.2,2.9,1.2,4.3,15.1,14,0,38,69,51],
+      [621,5.2,0.8,0.8,5,7.6,6,0,18,59,23],
+      [467,5,2,0.5,5.3,1.8,12,0,13,31,10],
+      [73191,4.8,2.5,0.3,3.8,15.6,13,0,67,44,57],
+      [2,4.8,4,0.2,6.6,-15.5,8,0,49,35,50],
+      [537,4.7,2.1,0.6,5,1.5,13,0,21,8,17],
+      [47901,4.7,1.9,0,4.6,6.2,16,0,13,31,58],
+      [12,4.7,4.5,0.6,6.5,-16,8,0,50,49,30],
+      [208,4.7,2.4,0.9,4.4,7.3,13,0,65,43,52],
+      [169,4.6,2.9,1.7,4.9,1.2,7,0,30,49,34],
+      [47902,4.5,0.8,-0.6,3.6,14.8,16,0,46,58,41],
+      [671,4.5,1.2,0.8,3.8,12,18,0,48,56,55],
+      [584,4.5,2.6,1,3.6,14.7,15,0,51,69,36],
+      [567,4.3,2.7,1.1,3.8,10.9,11,0,2,58,5],
+      [67101,4.3,1.6,0.4,3.8,10.1,18,0,48,56,55],
+      [67102,4.3,1.6,0.4,3.8,10.1,18,0,48,56,55],
+      [67103,4.3,1.6,0.4,3.8,10.1,18,0,48,56,55],
+      [67104,4.3,1.6,0.4,3.8,10.1,18,0,48,56,55],
+      [134,4.2,0,0.9,3.3,14.4,10,0,21,67,46],
+      [689,4.1,1.6,0.5,3.8,6.6,14,0,1,5,53],
+      [612,4.1,2.6,1,3.2,13.7,10,0,20,19,18],
+      [114,4,3.6,1.1,4.8,-4.9,8,1,8,67,11],
+      [463,4,1.1,-0.1,4.7,-4.7,3,0,47,45,54],
+      [715,3.8,1.8,0.3,4.1,0.1,10,0,50,35,11],
+      [630,3.7,0.8,0.4,2.8,14.2,14,0,57,44,19],
+      [430,3.7,2,1.1,3.1,10.9,13,0,57,44,4],
+      [700,3.7,1,1.1,3.3,8.1,17,0,48,56,55],
+      [49201,3.7,3,1.6,3.2,9.2,7,0,35,11,49],
+      [450,3.6,1.7,0.5,3.1,9.3,11,1,29,52,8],
+      [460,3.6,1.9,0.7,2.8,12.6,13,0,42,54,66],
+      [71102,3.5,1,1.3,3.2,5.9,8,0,29,66,12],
+      [68101,3.4,1.8,1.4,3.2,5.6,9,0,34,47,17],
+      [565,3.4,2.6,0.2,2.8,9.9,12,0,1,5,53],
+      [64201,3.4,2.1,1.6,1.9,20.1,10,0,41,58,37],
+      [389,3.3,2.2,1.1,2.4,12.8,11,0,8,52,29],
+      [136,3.2,1.3,0.5,3.2,2.9,9,0,9,13,31],
+      [330,3.2,2.2,0.2,3.7,-2.4,6,0,21,52,32],
+      [70651,3.2,-0.2,0.9,2.2,14,7,0,60,35,3],
+      [545,3.1,1.6,1.4,2.9,5.4,5,0,49,30,40],
+      [82,3,0,-0.3,2.5,8.4,14,0,6,41,58],
+      [121,2.6,1.1,0.3,2.8,0.6,8,0,67,32,21],
+      [640,2.5,3.7,2.1,1.7,11.5,14,0,48,12,17],
+      [49,2.5,5.6,-0.1,4.1,-16.6,6,0,49,40,50],
+      [555,2.4,0.8,1.3,1.7,10.1,9,0,9,31,13],
+      [160,2.4,0.2,0.7,1.1,17.6,5,0,71,22,32],
+      [626,2.3,-0.5,0.9,1.8,8.6,3,0,45,7,68],
+      [210,2.3,0.7,0.9,1.6,10.4,12,0,55,20,18],
+      [680,2.3,1.6,1.1,2,4.8,7,0,29,26,34],
+      [74281,2.2,3,1.3,1.5,10.6,12,0,48,17,9],
+      [354,2.2,1,1.2,2.1,3.4,2,0,47,44,61],
+      [628,2.2,0.8,0.3,1.4,10.9,7,0,30,71,60],
+      [618,2.2,0.6,0.1,1.6,8.9,13,1,58,17,37],
+      [297,2.2,1.6,1.4,1.8,5.7,12,0,48,17,22],
+      [68,2.1,2.3,1.4,1.3,11.2,10,0,48,17,22],
+      [604,2.1,-1,-0.4,1.2,13.1,12,0,58,37,69],
+      [40,2.1,1.3,0.9,3,-7.1,7,0,20,19,56],
+      [469,2.1,4.5,2,2.5,-2.4,5,0,30,49,3],
+      [652,2,1.1,1.1,1,13.7,13,0,22,29,66],
+      [423,2,-0.6,0.1,1.6,6.2,10,0,21,8,17],
+      [42301,1.9,-0.4,0.1,1.6,6.2,10,0,21,8,17],
+      [642,1.9,1.1,1.4,0.6,17.3,10,0,41,58,37],
+      [257,1.8,0.3,-0.3,1.2,8.6,10,0,9,48,10],
+      [436,1.8,0.2,-0.7,4.1,-24.4,4,1,57,44,7],
+      [44,1.7,-1,-0.1,2.5,-7.4,7,0,49,35,50],
+      [579,1.7,0.3,0,1.3,6.2,5,0,29,34,60],
+      [707,1.6,-1.3,0.3,0.9,9.8,11,0,55,56,25],
+      [6,1.6,0.9,1.7,0.7,12,11,1,49,28,50],
+      [141,1.5,-0.1,-0.6,1.5,0.9,9,0,5,1,53],
+      [448,1.4,1.2,1.2,0.9,7.7,13,1,17,26,25],
+      [488,1.2,-1.7,0,0.2,13.1,6,0,29,34,69],
+      [711,1.2,0.5,0.8,0.9,5.4,5,0,29,12,35],
+      [275,1.2,-1.2,-0.3,0.9,4.9,10,0,57,11,20],
+      [70181,1.1,2.1,0.8,0,14,7,0,60,50,11],
+      [47905,1.1,-0.8,-0.7,0.4,8.4,7,0,11,8,12],
+      [332,1,-0.9,1,1.1,-0.2,12,0,45,44,20],
+      [47,1,0.7,0,2.4,-15,6,1,45,7,49],
+      [242,1,2.8,0.8,3.8,-31.3,10,0,0,3,56],
+      [323,0.9,0,0.5,1,0.1,9,0,31,21,10],
+      [693,0.8,-0.3,0,-0.2,12.6,9,0,67,21,32],
+      [42,0.6,0.4,-0.5,1,-4.6,7,0,30,40,49],
+      [227,0.6,-1.3,0.3,-0.9,17,7,0,71,49,50],
+      [243,0.5,-1,0.2,-1.1,19.2,12,0,41,58,37],
+      [681,0.5,-1.3,0.3,-0.1,8.1,8,0,43,65,34],
+      [73591,0.5,1,0.5,0.3,2.3,9,0,57,44,15],
+      [638,0.4,1.1,1.6,0,5.1,14,0,26,22,17],
+      [87,0.3,-0.9,-0.2,-0.3,7,8,0,69,64,42],
+      [411,0.2,0.5,0.1,0.4,-1.3,10,0,1,43,26],
+      [151,0.2,-1,-0.1,-0.9,12.6,4,0,29,34,73],
+      [601,0,-0.5,-0.2,-0.9,10.9,12,0,43,65,26],
+      [189,0,2.1,-0.5,1.1,-12.1,3,0,30,44,11],
+      [350,0,-1.5,0.5,-0.7,7.9,6,0,21,67,32],
+      [641,-0.1,0.5,1.4,-1.3,14,11,0,34,60,30],
+      [279,-0.1,-0.6,0.4,-0.3,1.7,4,0,67,11,28],
+      [9,-0.2,-2.1,-0.2,-1,9.7,5,1,67,21,32],
+      [232,-0.2,-0.3,-0.1,-0.8,6.7,8,0,8,29,52],
+      [224,-0.3,-0.9,-0.1,-1.4,12.1,7,0,67,69,32],
+      [713,-0.3,1.1,0.3,-1,8.1,11,0,42,51,64],
+      [608,-0.3,-0.1,0.7,0.5,-9.9,5,0,28,10,34],
+      [205,-0.4,-1.2,0.3,-0.9,5.6,8,0,45,26,7],
+      [558,-0.4,0,-0.2,-0.3,-2.5,4,0,2,45,1],
+      [47904,-0.6,-1.3,-0.6,-1.6,11.2,7,0,58,41,37],
+      [64101,-0.6,0.3,0.9,-1.8,12.3,6,0,34,60,11],
+      [405,-0.8,-2.5,-0.5,-1.6,8.4,8,0,58,6,37],
+      [139,-0.8,-1,-0.6,-1.7,8.5,9,0,53,8,5],
+      [91,-0.9,1,0.2,-1.7,9.2,10,0,42,67,71],
+      [538,-1,-0.3,0.1,-1.8,8.4,11,0,48,17,29],
+      [673,-1.1,-0.9,-0.4,-2.1,10.4,8,0,11,12,35],
+      [302,-1.3,-1.2,-0.7,-0.3,-12.7,8,0,33,57,4],
+      [217,-1.4,-1.1,-0.1,-1.6,1.2,0,0,17,21,18],
+      [126,-1.4,1,-0.8,-1,-6,5,0,9,31,13],
+      [326,-1.4,-1.8,-0.7,-0.4,-12.7,0,0,3,60,35],
+      [71101,-1.5,0.4,0,-2,4.2,4,0,12,35,29],
+      [157,-1.6,-1.8,-0.4,-2.1,4.5,9,0,13,10,31],
+      [215,-1.7,-2.3,-0.4,-1.7,-1.6,8,0,71,57,69],
+      [342,-1.7,-1.6,-1,-1.8,0.4,6,0,32,68,20],
+      [229,-1.7,-2.1,0.2,-1.5,-4.4,6,0,13,57,31],
+      [321,-1.8,-1.1,0.3,-2.4,5.4,5,0,67,21,32],
+      [315,-2,-0.5,-1.7,-1.2,-10.8,5,0,35,12,49],
+      [70151,-2,-0.5,-0.3,-1.9,-3.5,4,0,40,49,71],
+      [434,-2,-0.7,-0.4,-1.6,-7.7,4,0,4,7,57],
+      [38602,-2.1,-2.9,-1,-3.1,10.4,2,0,29,34,35],
+      [153,-2.2,-1,0.2,-2,-3.8,3,0,11,12,66],
+      [658,-2.2,-2.3,-0.8,-2.5,1.2,9,0,32,67,68],
+      [102,-2.2,0,-0.4,-0.6,-20.5,2,0,11,8,67],
+      [466,-2.4,-2.4,-1.7,-3.2,6.6,8,0,58,6,41],
+      [503,-2.4,-1.1,-0.3,-3.6,11.9,7,0,67,8,21],
+      [221,-2.4,-1.5,-0.4,-2.9,3.1,4,0,69,52,38],
+      [575,-2.4,-0.5,-1.3,-0.7,-22.1,2,0,44,67,21],
+      [362,-2.5,-0.4,-0.4,-2.8,0.9,9,0,39,51,36],
+      [703,-2.5,-2.1,-1.1,-2.2,-6,6,0,58,2,41],
+      [481,-2.6,-2.7,-1.1,-3.3,4.8,3,0,29,34,28],
+      [93,-2.7,0.9,-1,-1.3,-18.3,0,0,21,30,40],
+      [606,-2.7,-2.5,-0.8,-2.7,-3,2,0,29,34,28],
+      [392,-2.8,-1.6,0.2,-3.4,4.2,7,0,31,10,9],
+      [73101,-2.8,-2.8,-1.2,-4.1,11.7,7,0,41,58,37],
+      [88,-2.8,-0.1,-0.3,-1.5,-17.4,1,0,40,23,9],
+      [272,-2.8,-1.7,-1.1,-3.3,2.9,7,0,67,54,11],
+      [52101,-3.1,-0.6,-0.1,-4.1,8.7,4,0,30,34,50],
+      [398,-3.1,-1.2,-0.4,-4.2,8.8,2,0,30,34,71],
+      [295,-3.1,-2.2,-1.4,-2.5,-10.2,0,0,45,18,39],
+      [340,-3.2,-2.6,-1,-3.5,0.4,6,0,21,8,10],
+      [234,-3.2,-1,-1.6,-2,-17.7,0,0,61,12,33],
+      [472,-3.3,-1.2,-0.5,-4.4,9.2,3,0,29,70,52],
+      [521,-3.3,-0.4,0.1,-4.3,7.9,3,0,30,34,50],
+      [573,-3.3,0.2,-0.9,-2.2,-16,0,0,67,21,27],
+      [284,-3.3,-2.3,-0.8,-2.9,-8,3,0,49,30,50],
+      [1,-3.3,0.1,-1.6,-1.4,-25.5,0,0,12,49,65],
+      [184,-3.3,-2.5,-1.1,-4.1,5.1,3,0,18,25,67],
+      [305,-3.4,-1.4,-0.4,-2.7,-11.3,6,0,1,26,65],
+      [259,-3.4,-1.8,-1.3,-2.8,-11,2,0,21,17,8],
+      [115,-3.5,-1.8,-1.1,-4.6,9.5,3,0,18,19,71],
+      [701,-3.5,-1.8,-0.3,-3.9,1.5,3,0,30,48,22],
+      [357,-3.6,-2.3,-0.4,-4.4,5.4,5,0,49,30,35],
+      [429,-3.6,-1.5,-0.6,-3.4,-6.6,0,0,3,60,2],
+      [489,-3.6,-2.1,-1.7,-3.2,-8.5,2,0,67,21,8],
+      [119,-3.7,-2.8,-1.2,-2.8,-13.4,2,0,45,21,54],
+      [106,-3.7,-1.1,-1.2,-3.7,-4.1,5,0,48,17,27],
+      [499,-3.8,-2.1,-2.1,-3.4,-8.3,4,0,9,10,17],
+      [96,-3.8,-1.6,-0.9,-2.2,-21.9,2,0,3,62,16],
+      [359,-3.8,-3.1,-1,-3.6,-6.9,7,0,57,44,4],
+      [364,-3.9,-2.4,-0.3,-3.9,-3.5,7,0,51,64,36],
+      [632,-4,-0.2,0.3,-4.5,1.7,3,0,45,47,73],
+      [176,-4.1,-2.3,-1.5,-3.4,-11.6,2,0,56,48,34],
+      [219,-4.1,-2,0.2,-3.7,-8.2,4,0,2,53,5],
+      [375,-4.1,-2.7,-0.6,-4.5,-0.5,4,0,65,43,25],
+      [539,-4.2,-0.9,-2,-4.9,3.4,8,0,48,17,29],
+      [690,-4.2,-1.4,-0.4,-2.9,-18.8,0,0,9,23,54],
+      [344,-4.2,-2.9,-0.9,-4.9,3.4,4,0,8,29,17],
+      [590,-4.2,-1.1,-1.9,-2,-29.9,0,0,49,31,0],
+      [408,-4.4,-1.5,-1.3,-2.9,-21,3,0,5,1,69],
+      [600,-4.4,-1.8,-1.1,-5.1,3.4,5,0,43,65,26],
+      [107,-4.5,-2,-0.9,-5,1.5,2,0,48,17,8],
+      [127,-4.5,-1.9,-1.1,-5.1,1.7,1,0,45,22,7],
+      [367,-4.6,-3,-0.1,-5.9,10.4,3,0,67,69,53],
+      [470,-4.6,-2.3,-1.1,-5.8,9.4,5,0,29,66,12],
+      [41302,-4.8,-4.4,-1.4,-5.5,3.1,8,0,7,45,68],
+      [581,-4.9,-2.3,-1.4,-5.7,3.8,2,0,67,11,34],
+      [303,-5.1,-2.5,-1,-5.4,-1.4,3,0,55,56,25],
+      [85,-5.1,-2.5,-0.8,-5.4,-1.9,1,0,30,60,34],
+      [617,-5.1,-0.9,-0.4,-4.1,-16.9,2,0,45,7,16],
+      [26,-5.2,-2.7,-1.9,-5.2,-4.4,4,0,41,6,58],
+      [368,-5.2,-3.2,-0.7,-6.2,5.9,4,0,67,53,8],
+      [178,-5.3,-0.9,-1.5,-4.8,-10.5,1,0,34,60,11],
+      [71,-5.3,-2.4,-2,-5.8,0.1,2,0,12,35,49],
+      [414,-5.4,-2.1,-0.9,-4.8,-11.6,0,0,45,30,44],
+      [620,-5.4,-1.6,-1.5,-5.7,-1.3,5,0,48,17,29],
+      [43,-5.4,-2.2,-1.4,-4.2,-19.1,0,0,12,49,31],
+      [386,-5.4,-2.3,-1.2,-5.9,0.1,1,0,34,29,72],
+      [708,-5.4,-2.5,-1.2,-4.7,-13.3,0,0,66,17,30],
+      [607,-5.5,-2.1,-0.7,-4.2,-19.9,2,0,28,10,31],
+      [663,-5.5,-3,-0.1,-6.2,3.1,6,0,30,28,49],
+      [550,-5.5,-2.1,-1.9,-6,0.4,0,0,5,1,70],
+      [55001,-5.5,-2.1,-1.9,-6.1,0.4,0,0,5,1,70],
+      [135,-5.6,-4.9,-2.1,-6.5,4.5,7,0,41,58,6],
+      [480,-5.6,-4.8,-1.8,-6.3,2.3,2,0,29,34,28],
+      [75,-5.6,-2.8,-1.9,-4.4,-19.4,2,0,59,5,31],
+      [634,-5.6,-3.5,-1.8,-5.3,-9.4,1,0,32,57,44],
+      [559,-5.7,-2.4,-1.8,-4.6,-18.8,1,0,48,44,45],
+      [533,-5.8,-2.6,-0.9,-5.8,-5.8,4,0,22,29,8],
+      [222,-5.8,-2.5,-1.4,-5.5,-9.7,3,0,5,53,1],
+      [269,-5.8,-3,-1.8,-4.4,-21.9,1,0,49,50,30],
+      [73081,-5.9,-1.7,-0.4,-6.6,1.2,4,0,29,17,8],
+      [479,-6,-4.2,-1.9,-6.3,-2.7,1,0,28,31,6],
+      [568,-6,-2.6,-1.4,-4.5,-23.3,0,0,41,0,2],
+      [122,-6,-3.7,-2,-6,-6,3,0,56,55,60],
+      [247,-6,-2.7,-2,-4.9,-19.4,3,0,0,5,38],
+      [233,-6.1,-4,-1.2,-6.5,-1.2,0,0,2,21,6],
+      [113,-6.1,-1.5,-1.7,-3,-40.5,6,0,56,27,45],
+      [78,-6.1,-3.8,-1,-6.6,-1,4,0,9,13,31],
+      [544,-6.1,-3.3,-1.5,-4.8,-21,2,0,49,30,23],
+      [542,-6.2,-3.7,-1.4,-7,3.5,4,0,45,68,66],
+      [55,-6.2,-3.8,-1.5,-7,2.9,2,0,67,21,32],
+      [336,-6.2,-3.3,-1.2,-5.6,-13.8,1,0,40,30,37],
+      [654,-6.3,-1.8,-0.3,-5.7,-13,5,0,10,13,17],
+      [319,-6.3,-2.9,-1.6,-6.2,-6.8,0,0,4,68,57],
+      [301,-6.4,-1.4,-1.1,-4.6,-26.9,0,0,31,21,67],
+      [35103,-6.4,-3.9,-1.1,-6.8,-2.1,5,0,69,71,51],
+      [426,-6.4,-2.5,-0.3,-7.4,4.5,1,0,30,34,70],
+      [196,-6.4,-4.8,-1.6,-6.3,-8,0,0,34,60,35],
+      [508,-6.5,-3.2,-1.5,-7.2,1.3,0,0,73,20,19],
+      [432,-6.5,-1.7,-1.4,-5.7,-16,0,0,44,67,27],
+      [413,-6.6,-3.9,-1.8,-6.8,-3.5,2,0,35,11,12],
+      [33,-6.6,-2.5,-1.4,-5.4,-19.6,0,0,0,44,40],
+      [355,-6.6,-3.5,-1.3,-6.1,-13.3,0,0,44,39,34],
+      [285,-6.7,-2,-2,-4.2,-34.1,0,0,31,67,44],
+      [30,-6.7,-2.2,-1.2,-5.6,-18.3,0,0,41,37,44],
+      [316,-6.7,-2.5,-1.2,-5.3,-23,0,0,23,50,0],
+      [402,-6.7,-1.5,-2.3,-4.7,-29.9,2,0,45,7,67],
+      [631,-6.7,-3.7,-1.2,-7.1,-3,4,0,9,10,31],
+      [474,-6.8,-3.7,-1.7,-7.9,6.5,0,0,69,70,68],
+      [324,-6.8,-2.7,-0.3,-6.8,-6.3,6,0,28,10,31],
+      [128,-6.8,-4.1,-1.5,-8,6.2,1,0,69,71,18],
+      [668,-6.8,-3.9,-0.8,-7.2,-2.1,3,0,31,13,10],
+      [61,-6.8,-1.8,-1.5,-5.1,-26.9,1,0,21,67,5],
+      [111,-6.9,-3.9,-1.5,-5.4,-24.1,2,0,59,5,31],
+      [419,-6.9,-3.6,-1.5,-7.3,-2.7,0,0,21,32,52],
+      [66801,-6.9,-3.9,-0.8,-7.3,-2.7,3,0,31,13,10],
+      [57,-6.9,-2.4,-2.3,-6.8,-8,1,0,48,17,22],
+      [517,-6.9,-2.9,-2.2,-5,-28.5,0,0,31,44,67],
+      [254,-7,-3.5,-1.1,-7.7,1.5,4,0,11,35,12],
+      [685,-7,-3.7,-1.2,-8.1,5.4,4,0,73,56,55],
+      [193,-7,-1.3,-1.4,-5.4,-24.9,0,0,30,31,44],
+      [38603,-7.1,-4.4,-1.2,-7.6,-0.5,0,0,29,34,72],
+      [99,-7.1,-3.6,-0.9,-7.9,2.5,2,0,53,29,70],
+      [482,-7.1,-3.4,-1,-7.9,1.2,2,0,34,29,60],
+      [18,-7.2,-3.2,-1.2,-7.7,-1.6,0,0,50,30,72],
+      [48,-7.2,-1.5,-1.8,-4.4,-38.3,0,0,30,49,31],
+      [109,-7.2,-2.1,-1.5,-5.9,-21.9,0,0,23,72,2],
+      [441,-7.2,-1.9,-2.2,-5.5,-26.9,0,0,21,67,31],
+      [237,-7.3,-3,-2.1,-7.6,-3,2,0,48,17,8],
+      [611,-7.3,-3.8,-2.4,-7.7,-2.1,0,0,20,70,18],
+      [67,-7.3,-2.9,-1.7,-7,-10.5,3,0,29,48,22],
+      [65,-7.3,-4.6,-1.3,-7.6,-4.4,0,0,35,60,72],
+      [313,-7.3,-3.2,-2.2,-6.7,-14.6,1,0,45,7,42],
+      [586,-7.4,-3.7,-2.5,-8.1,1.2,1,0,12,66,73],
+      [58601,-7.4,-3.7,-2.5,-8.1,1.2,1,0,12,66,73],
+      [58602,-7.4,-3.7,-2.5,-8.1,1.2,1,0,12,66,73],
+      [58603,-7.4,-3.7,-2.5,-8.1,1.2,1,0,12,66,73],
+      [28,-7.4,-3.2,-1.2,-7.8,-3.5,3,0,29,8,52],
+      [180,-7.5,-3.6,-2.5,-6.7,-15.8,3,0,58,2,41],
+      [192,-7.5,-4.2,-1.9,-7.4,-8,3,0,11,12,35],
+      [525,-7.5,-3.1,-1.6,-6.4,-20.5,1,0,5,69,31],
+      [188,-7.6,-0.7,-1.3,-5.4,-32.1,0,0,44,7,31],
+      [35102,-7.6,-4,-1.1,-8.6,3.4,0,0,67,72,70],
+      [200,-7.6,-2.9,-1.9,-7.4,-10.5,0,0,2,70,72],
+      [123,-7.6,-3.1,-0.6,-8,-3.8,3,0,30,45,49],
+      [327,-7.7,-2.5,-1.9,-5.6,-31.3,0,0,21,67,44],
+      [696,-7.7,-3.7,-1.8,-6.4,-22.7,3,0,5,53,2],
+      [66601,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66602,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66603,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66604,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66605,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66606,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66607,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66608,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66609,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66610,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66611,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66612,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66613,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66614,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66615,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66616,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66617,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66618,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [66619,-7.7,-2.4,-2.1,-7.1,-14.6,0,0,49,50,60],
+      [705,-7.7,-4.3,-2.5,-7,-16.6,0,0,12,46,63],
+      [281,-7.8,-3.1,-3.1,-5.7,-31.3,1,0,56,55,44],
+      [455,-7.8,-4,-2.1,-8.2,-3.3,2,0,12,66,68],
+      [682,-7.8,-3.2,-2.1,-7,-16.9,1,0,24,55,56],
+      [556,-7.9,-4.8,-1.8,-8.2,-3.5,2,0,11,8,35],
+      [35101,-7.9,-3,-1.2,-8.2,-3.8,0,0,10,70,69],
+      [446,-7.9,-4.1,-1.4,-7.1,-16.3,0,0,45,63,56],
+      [132,-7.9,-3.3,-1.8,-6.7,-21.9,1,0,18,26,24],
+      [152,-8,-3.7,-1.9,-6.9,-19.6,0,0,12,66,11],
+      [686,-8,-3.7,-2.6,-5.9,-31.9,0,0,31,57,4],
+      [35,-8,-3,-1.7,-6.7,-23.5,0,0,56,24,55],
+      [458,-8.1,-5.2,-2.8,-6.3,-27.7,1,0,67,11,21],
+      [262,-8.1,-4.6,-1.4,-7.8,-10.8,3,0,57,20,44],
+      [444,-8.1,-4.2,-2.3,-8,-9.1,1,0,21,52,70],
+      [372,-8.1,-4.2,-1.7,-8.2,-7.1,0,0,70,72,19],
+      [666,-8.1,-3,-2.5,-7.5,-14.9,0,0,30,72,49],
+      [523,-8.2,-4.8,-3,-8.6,-4.2,3,0,58,41,6],
+      [238,-8.2,-2.6,-2.3,-5.6,-38.3,0,0,31,42,51],
+      [548,-8.3,-2.8,-1.9,-6.3,-31.9,0,0,11,31,67],
+      [46,-8.4,-3.1,-2.2,-6,-35.2,0,0,31,45,67],
+      [198,-8.4,-4.8,-2.3,-8.5,-7.7,0,0,72,57,44],
+      [105,-8.4,-4.9,-1.8,-8.7,-5.8,0,0,70,52,29],
+      [505,-8.4,-3.4,-2.2,-6.8,-26.6,0,0,44,13,12],
+      [92,-8.5,-3.1,-2.5,-6.7,-28.3,0,0,44,30,12],
+      [22,-8.6,-3,-1.6,-8.9,-5.2,0,0,50,34,30],
+      [702,-8.6,-5.7,-2.6,-9.1,-3.3,3,0,41,24,58],
+      [335,-8.6,-3.4,-2.5,-8.7,-7.7,0,0,45,73,10],
+      [566,-8.6,-3.6,-2.1,-7.8,-18.3,1,0,2,58,69],
+      [81,-8.6,-4.5,-2.6,-7.7,-19.4,1,0,6,41,43],
+      [571,-8.7,-4.1,-1.8,-8.5,-10.5,1,0,57,20,19],
+      [583,-8.7,-4.5,-1.7,-7.9,-17.4,1,0,51,42,64],
+      [679,-8.8,-4,-1.2,-8.8,-9.1,0,0,70,65,43],
+      [695,-8.8,-6,-2.5,-8.7,-9.4,2,0,41,6,46],
+      [453,-8.8,-3.2,-2.8,-6.9,-29.9,0,0,48,8,56],
+      [108,-8.8,-5,-1.9,-7.4,-24.4,0,0,36,66,64],
+      [536,-8.9,-4.6,-2.4,-7.9,-20.2,1,0,8,21,70],
+      [451,-9,-4.7,-2,-7.7,-24.1,1,0,30,50,44],
+      [117,-9,-3.3,-2.1,-9.7,-1.6,2,0,67,70,8],
+      [564,-9.1,-4.1,-2.1,-8.3,-18.3,1,0,5,1,53],
+      [603,-9.3,-5.8,-2.2,-9.6,-5.2,1,0,58,69,37],
+      [574,-9.3,-3.8,-2.9,-7.4,-30.8,0,0,31,21,44],
+      [23,-9.3,-3.3,-1.7,-7.5,-29.1,0,0,23,2,56],
+      [125,-9.4,-6.5,-2.8,-10.1,-1.3,3,0,6,58,41],
+      [358,-9.4,-6,-2.2,-9.5,-8.5,0,0,72,29,34],
+      [546,-9.5,-3.7,-2.6,-8.1,-24.4,0,0,24,55,67],
+      [622,-9.5,-4.5,-1.9,-8.9,-15.5,0,0,72,30,29],
+      [72,-9.5,-4.5,-1.8,-7.4,-32.7,1,0,9,27,12],
+      [497,-9.5,-4.8,-1.9,-10.3,-0.2,1,0,11,8,12],
+      [624,-9.5,-4.8,-2.5,-8.3,-23.3,1,0,57,14,15],
+      [241,-9.5,-4.7,-2.3,-10.3,-0.8,0,0,70,52,40],
+      [333,-9.6,-3.7,-2.2,-7.6,-32.4,0,0,21,67,31],
+      [159,-9.7,-4.7,-2.4,-10.2,-3.5,0,0,69,70,42],
+      [578,-9.7,-5.1,-2.4,-9.2,-14.9,0,0,29,72,34],
+      [38601,-9.7,-3.9,-1.9,-8.9,-19.1,0,0,34,72,29],
+      [345,-9.7,-4.4,-2.7,-8.3,-26.6,0,0,2,8,54],
+      [15,-9.8,-4.7,-2.3,-8.7,-22.7,0,0,40,50,37],
+      [459,-9.9,-5.3,-2.4,-9,-20.2,0,0,42,71,36],
+      [514,-10,-4.4,-1.4,-10.3,-6.3,3,0,31,10,13],
+      [512,-10,-4.6,-1.8,-10.4,-4.6,1,0,11,8,66],
+      [698,-10,-4.4,-2.2,-8.1,-31.3,2,0,51,64,31],
+      [83,-10,-4.7,-2.1,-9.6,-14.4,0,0,30,60,49],
+      [163,-10.1,-4.7,-2.7,-7.6,-39.4,0,0,31,44,21],
+      [596,-10.2,-5.6,-2.5,-10.8,-3.5,0,0,70,72,68],
+      [510,-10.3,-5.1,-2.4,-10,-14.4,0,0,57,44,4],
+      [207,-10.3,-5.1,-2.3,-11,-3,0,0,70,72,29],
+      [170,-10.3,-6,-2.8,-9.3,-21.9,0,0,21,6,54],
+      [594,-10.4,-5.4,-2.5,-11,-3.5,0,0,70,52,5],
+      [39,-10.4,-4.4,-2.6,-7.9,-39.4,2,0,56,24,31],
+      [592,-10.4,-4.9,-2.3,-9.7,-18.3,0,0,28,53,21],
+      [59201,-10.4,-4.9,-2.3,-9.7,-18.3,0,0,28,53,21],
+      [329,-10.5,-4.5,-2.5,-8.7,-31,0,0,21,60,43],
+      [256,-10.5,-5.2,-2.4,-9.7,-19.6,1,0,9,10,17],
+      [168,-10.5,-4.9,-2.1,-9.9,-17.4,2,0,30,40,49],
+      [353,-10.6,-4.7,-2.2,-9.5,-23.5,0,0,31,30,47],
+      [310,-10.6,-6.2,-2.6,-11.1,-5.2,2,0,58,6,41],
+      [662,-10.7,-4.9,-2.1,-10.8,-9.4,1,0,30,28,31],
+      [552,-10.7,-5.3,-3,-9.2,-26.9,1,0,52,31,57],
+      [37,-10.7,-5.3,-2,-9,-29.4,0,0,10,13,31],
+      [636,-10.8,-5.1,-2.3,-10.3,-16.3,0,0,31,70,50],
+      [516,-10.8,-5.8,-2.1,-11,-8.3,1,0,67,70,39],
+      [629,-10.8,-5,-2.8,-10.9,-9.9,0,0,70,4,20],
+      [32,-10.8,-4.1,-2.6,-9,-31.3,0,0,44,56,0],
+      [187,-10.9,-4.3,-2.9,-8.4,-39.6,0,0,44,31,45],
+      [209,-10.9,-5.9,-2.7,-10.6,-14.6,0,0,31,56,72],
+      [203,-10.9,-5.5,-2.8,-11.1,-9.4,0,0,72,34,29],
+      [74,-10.9,-5.3,-3.1,-9,-32.7,0,0,59,31,5],
+      [325,-11,-4.7,-2.3,-9.2,-30.5,0,0,31,35,37],
+      [562,-11,-4.5,-1.4,-10.9,-12.1,0,0,70,72,30],
+      [391,-11.1,-5.7,-3.1,-10.4,-18.5,0,0,31,28,10],
+      [60,-11.1,-3.1,-2.5,-8.9,-36.3,1,0,21,67,31],
+      [351,-11.2,-6.3,-1.9,-11.5,-7.4,0,0,64,71,42],
+      [421,-11.2,-5.2,-2.6,-11.8,-4,1,0,11,71,12],
+      [240,-11.2,-5.7,-2.5,-9.9,-26.3,0,0,31,9,13],
+      [274,-11.3,-5.2,-2.9,-10.1,-24.9,0,0,31,66,4],
+      [304,-11.3,-5.5,-2.1,-10.1,-25.8,0,0,43,26,65],
+      [554,-11.4,-5.4,-1.7,-10.5,-20.8,0,0,10,9,31],
+      [320,-11.4,-5.8,-2.4,-11.1,-14.4,0,0,67,70,53],
+      [42101,-11.4,-5.2,-2.7,-12,-4.4,1,0,11,71,12],
+      [388,-11.4,-5.3,-2.9,-11.8,-7.4,0,0,68,11,66],
+      [670,-11.4,-5.4,-2.9,-10.6,-20.5,0,0,24,72,56],
+      [67001,-11.4,-5.4,-2.9,-10.6,-20.5,0,0,24,72,56],
+      [67002,-11.4,-5.4,-2.9,-10.6,-20.5,0,0,24,72,56],
+      [67003,-11.4,-5.4,-2.9,-10.6,-20.5,0,0,24,72,56],
+      [67004,-11.4,-5.4,-2.9,-10.6,-20.5,0,0,24,72,56],
+      [148,-11.5,-6.1,-2.7,-10.8,-19.4,0,0,5,62,21],
+      [138,-11.5,-4.7,-2.6,-10.7,-20.5,1,0,53,5,8],
+      [156,-11.5,-5.9,-2,-11.1,-15.5,2,0,70,31,10],
+      [428,-11.5,-5.8,-2.6,-11.6,-10.5,0,0,73,17,47],
+      [352,-11.5,-6,-2.5,-10.8,-19.4,0,0,44,62,56],
+      [29,-11.5,-4.9,-2.7,-10.1,-28,0,0,55,7,44],
+      [674,-11.6,-5.1,-2.5,-10.5,-23.3,0,0,22,29,48],
+      [71003,-11.7,-6,-2.8,-10.8,-21.9,0,0,66,31,12],
+      [532,-11.7,-5.3,-2.7,-10.3,-27.4,0,0,29,22,48],
+      [206,-11.7,-6.6,-2.3,-10.9,-21,0,0,45,21,53],
+      [438,-11.8,-5.3,-2.4,-10.4,-27.7,0,0,5,31,1],
+      [120,-11.8,-5.4,-3.2,-10.1,-31.6,0,0,67,39,65],
+      [363,-11.8,-5.3,-2.3,-10.8,-23.3,0,0,71,64,51],
+      [502,-11.9,-6.2,-2.6,-11.8,-12.4,0,0,70,67,36],
+      [653,-11.9,-5.1,-2.3,-10.4,-29.1,0,0,10,13,31],
+      [457,-11.9,-7.6,-2.9,-12.2,-8.3,1,0,67,21,70],
+      [394,-11.9,-6,-2.7,-11.7,-14.9,0,0,67,21,36],
+      [280,-11.9,-4.9,-3.5,-9.5,-39.9,0,0,56,24,31],
+      [71002,-12,-6.2,-2.9,-11,-23,0,0,66,31,42],
+      [424,-12,-5.6,-2.2,-12,-12.9,0,0,73,3,39],
+      [498,-12.1,-6.2,-2.5,-10.9,-25.5,0,0,1,49,5],
+      [70,-12.1,-6,-3.3,-11.6,-17.7,0,0,66,72,12],
+      [431,-12.1,-3.6,-2.5,-9.8,-37.7,0,0,67,44,29],
+      [543,-12.1,-4.8,-3,-10.2,-33.8,0,0,44,55,56],
+      [328,-12.2,-5.2,-2.6,-10.7,-28.8,0,0,21,52,17],
+      [173,-12.3,-5.3,-3.2,-9.9,-38.5,0,0,24,31,56],
+      [400,-12.3,-6,-2.6,-11.9,-16.5,0,0,31,10,5],
+      [331,-12.3,-5.6,-2.6,-11,-26.3,0,0,31,11,42],
+      [194,-12.3,-4.6,-2.7,-10.4,-34.1,0,0,5,67,0],
+      [77,-12.3,-5.9,-2.5,-12,-16,0,0,31,9,70],
+      [651,-12.3,-5.8,-2.5,-12.5,-10.5,0,0,66,68,12],
+      [8,-12.4,-6.1,-2.8,-12.3,-13.5,0,0,70,67,21],
+      [710,-12.5,-6.5,-3.1,-11.3,-25.8,0,0,66,12,31],
+      [140,-12.5,-5.3,-2.1,-10.9,-30.5,1,0,5,53,1],
+      [41,-12.6,-5.9,-3.2,-10.5,-36.6,0,0,31,44,49],
+      [449,-12.6,-5.6,-2.8,-11.6,-23.8,0,0,59,8,43],
+      [246,-12.6,-6.4,-2.9,-10.5,-36,0,0,31,5,38],
+      [277,-12.6,-6,-2.2,-12.5,-14.8,0,0,30,72,52],
+      [582,-12.7,-6,-2.6,-11,-31.3,0,0,39,42,36],
+      [225,-12.7,-5.2,-2.7,-11.5,-25.5,0,0,64,36,51],
+      [520,-12.7,-6.2,-2.4,-11.9,-21.9,0,0,30,72,60],
+      [294,-12.7,-5.9,-2.9,-10.9,-33,0,0,60,36,42],
+      [627,-12.8,-5.8,-2.5,-12.3,-18.8,0,0,72,30,60],
+      [504,-12.8,-5.2,-2.7,-10.4,-40.5,0,0,31,44,21],
+      [443,-12.9,-6.2,-3.2,-11.2,-32.1,0,0,21,42,53],
+      [179,-12.9,-5.6,-3,-11.4,-29.9,0,0,31,41,21],
+      [64,-12.9,-5.3,-2.5,-12.1,-21.9,0,0,72,35,31],
+      [58,-12.9,-5.8,-2,-12,-23.8,0,0,70,9,1],
+      [66,-13,-5.8,-2.8,-11.1,-33.8,0,0,22,48,8],
+      [71001,-13,-5.4,-3.3,-11.7,-27.1,0,0,31,37,65],
+      [308,-13,-5.8,-3,-12.7,-16,0,0,29,8,72],
+      [84,-13,-5.4,-2.8,-12,-24.9,0,0,31,60,30],
+      [98,-13,-5.6,-2.7,-11.7,-27.7,0,0,31,67,29],
+      [300,-13.1,-5.1,-2.7,-10.7,-40.2,0,0,31,67,17],
+      [410,-13.1,-6.6,-2.4,-11.9,-26.3,0,0,1,43,73],
+      [253,-13.1,-6.4,-3.3,-12.5,-19.9,0,0,11,12,39],
+      [299,-13.1,-7,-2.8,-11.7,-28.5,0,0,5,53,1],
+      [166,-13.1,-5.7,-3,-11.4,-33,0,0,49,33,50],
+      [267,-13.1,-6.5,-3.1,-12.2,-24.1,0,0,45,31,72],
+      [531,-13.1,-7.1,-2.5,-12.6,-18.8,0,0,66,53,18],
+      [292,-13.1,-6.4,-3.1,-10.9,-38.3,0,0,31,36,44],
+      [610,-13.1,-5.8,-3.4,-11.9,-27.4,0,0,42,51,44],
+      [41301,-13.2,-6.7,-3.1,-13,-14.9,0,0,45,72,11],
+      [278,-13.2,-5.5,-3.5,-11.5,-32.7,0,0,39,31,67],
+      [572,-13.2,-4.3,-3.1,-10.8,-40.5,0,0,7,67,21],
+      [347,-13.2,-6.2,-2.8,-11.4,-34.1,0,0,45,1,33],
+      [361,-13.2,-6.7,-3,-11.6,-31.3,0,0,51,42,36],
+      [258,-13.2,-5.8,-3.2,-11.2,-36,0,0,36,30,1],
+      [118,-13.3,-5.5,-2.9,-11.2,-36.6,0,0,31,52,5],
+      [177,-13.3,-5.8,-3.2,-11.9,-29.1,0,0,42,60,43],
+      [51,-13.3,-5.8,-2.9,-12.9,-18.5,0,0,21,70,17],
+      [174,-13.3,-5.1,-3.4,-10.8,-42.4,0,0,56,24,31],
+      [619,-13.3,-6.4,-3.2,-12,-28.8,0,0,48,17,29],
+      [712,-13.4,-6.1,-2.6,-12.3,-26,0,0,31,71,36],
+      [322,-13.5,-7,-3,-12,-30.2,0,0,31,28,53],
+      [633,-13.5,-6.8,-2.8,-11.6,-35.2,0,0,31,66,44],
+      [613,-13.5,-6.1,-2.6,-11.8,-33.8,0,0,36,42,31],
+      [271,-13.6,-6.9,-3.4,-12.8,-22.4,0,0,54,67,12],
+      [439,-13.6,-7,-3.4,-12.4,-26.9,0,0,56,72,55],
+      [541,-13.6,-5.9,-3.2,-12.8,-22.4,0,0,45,66,49],
+      [137,-13.7,-6.7,-3,-12.7,-24.1,0,0,31,46,21],
+      [17,-13.7,-6.5,-2.9,-13,-21,0,0,30,52,49],
+      [5,-13.7,-6.3,-2.4,-13.1,-19.9,0,0,31,70,28],
+      [101,-13.7,-8.7,-3,-14.6,-3.3,2,0,41,58,70],
+      [660,-13.7,-6.8,-3.2,-13.4,-16.9,0,0,52,70,43],
+      [90,-13.7,-5.9,-3.2,-11.9,-33.5,0,0,31,65,42],
+      [524,-13.7,-6.4,-2.8,-11.7,-36.9,0,0,31,5,39],
+      [175,-13.7,-5.6,-3.4,-12.2,-31.3,0,0,24,36,48],
+      [551,-13.8,-6.7,-3.3,-11.7,-36.9,0,0,52,31,44],
+      [312,-13.8,-7.5,-3.7,-12.9,-23.8,0,0,41,6,58],
+      [397,-13.8,-6.7,-3.2,-12.9,-24.4,0,0,30,34,12],
+      [69,-13.8,-6.5,-3.2,-12.1,-33,0,0,43,42,56],
+      [228,-13.8,-6.6,-3,-11.9,-35.5,0,0,31,49,1],
+      [158,-13.9,-6.1,-3.1,-12.7,-26.9,0,0,36,52,43],
+      [657,-13.9,-6.9,-3.2,-13.7,-16.3,0,0,67,39,30],
+      [714,-13.9,-6.3,-3.2,-11.9,-37.1,0,0,49,30,60],
+      [529,-13.9,-5.9,-3,-12.9,-25.8,0,0,52,30,21],
+      [318,-14,-6.6,-3.2,-12,-37.4,0,0,42,36,31],
+      [56,-14.1,-6.3,-3.6,-12.5,-32.1,0,0,48,5,65],
+      [288,-14.1,-5.9,-3.2,-14.2,-13,0,0,44,34,62],
+      [577,-14.1,-6.7,-2.7,-12.9,-28.5,0,0,72,43,35],
+      [79,-14.1,-6.2,-2.9,-13.8,-17.4,0,0,72,52,5],
+      [371,-14.2,-6.3,-2.9,-12.6,-31.9,0,0,31,44,42],
+      [417,-14.2,-7.2,-3.5,-13,-27.7,0,0,41,6,44],
+      [688,-14.2,-6.3,-3,-12.4,-34.9,0,0,5,53,1],
+      [535,-14.3,-6.3,-3.1,-12.2,-38.5,0,0,31,5,42],
+      [669,-14.3,-6.5,-3.1,-13.1,-28.5,0,0,72,55,43],
+      [66901,-14.3,-6.5,-3.1,-13.1,-28.5,0,0,72,55,43],
+      [66902,-14.3,-6.5,-3.1,-13.1,-28.5,0,0,72,55,43],
+      [66903,-14.3,-6.5,-3.1,-13.1,-28.5,0,0,72,55,43],
+      [66904,-14.3,-6.5,-3.1,-13.1,-28.5,0,0,72,55,43],
+      [597,-14.3,-7.3,-2.8,-13.8,-20.2,0,0,65,43,7],
+      [672,-14.4,-7,-3.2,-13.4,-25.2,0,0,11,12,66],
+      [291,-14.4,-5.6,-2.9,-13.6,-23,0,0,52,45,48],
+      [588,-14.4,-6.4,-3.2,-12.7,-33.5,0,0,45,7,63],
+      [20,-14.4,-5.8,-3.1,-13.9,-19.9,0,0,39,42,73],
+      [25,-14.4,-7,-3.5,-12.8,-33.3,0,0,39,42,31],
+      [231,-14.4,-6.2,-3.3,-13.4,-26.3,0,0,21,31,43],
+      [311,-14.4,-7.7,-3.6,-13.8,-21.6,0,0,6,41,0],
+      [650,-14.5,-6.9,-3.4,-13.5,-26.3,0,0,31,66,35],
+      [387,-14.5,-6.8,-3.7,-13.5,-26,0,0,31,66,35],
+      [440,-14.6,-6.4,-3.5,-12,-43.5,0,0,31,0,54],
+      [95,-14.6,-6.5,-3.2,-12.9,-33,0,0,31,5,59],
+      [587,-14.6,-6.9,-3.4,-14.9,-11,0,0,58,70,37],
+      [27,-14.6,-5.9,-3.3,-13.2,-30.2,0,0,30,8,5],
+      [404,-14.7,-7.4,-3.2,-13.3,-30.2,0,0,37,58,6],
+      [216,-14.7,-6.7,-3,-13.3,-29.9,0,0,5,42,60],
+      [162,-14.7,-6.8,-3.2,-14.3,-19.2,0,0,33,42,60],
+      [667,-14.7,-7.3,-2.8,-13.7,-26,0,0,31,70,10],
+      [528,-14.7,-6.7,-2.8,-14.3,-20.2,0,0,72,34,52],
+      [218,-14.7,-7.1,-3.4,-13.3,-31.3,0,0,31,53,28],
+      [519,-14.8,-7.1,-3.5,-13.3,-31.9,0,0,31,30,60],
+      [116,-14.8,-6.3,-3.4,-13.5,-29.6,0,0,31,67,1],
+      [366,-14.8,-6.8,-3.8,-14,-24.4,0,0,67,39,36],
+      [86,-14.9,-7.2,-3.4,-13.6,-29.4,0,0,36,51,64],
+      [496,-14.9,-7.5,-3.5,-14.8,-16.3,0,0,11,68,12],
+      [557,-14.9,-6.3,-2.6,-13.1,-36,0,0,31,50,45],
+      [223,-15,-6.4,-3.3,-13.1,-35.5,0,0,31,39,51],
+      [370,-15,-6,-3.2,-13.1,-36.3,0,0,67,31,42],
+      [684,-15,-7.1,-3.7,-14.2,-24.1,0,0,24,72,55],
+      [422,-15.1,-7.4,-3.1,-13.9,-28.3,0,0,67,31,46],
+      [42201,-15.1,-7.4,-3.1,-13.9,-28.3,0,0,67,31,46],
+      [341,-15.1,-6,-3.1,-13.7,-30.8,0,0,30,5,36],
+      [165,-15.1,-7.1,-3.5,-12.9,-39.9,0,0,52,2,37],
+      [296,-15.1,-6.8,-3.4,-12.9,-40.2,0,0,36,28,65],
+      [570,-15.1,-7.5,-3.5,-13.4,-34.9,0,0,57,31,4],
+      [580,-15.2,-7.1,-3,-14,-28.8,0,0,31,49,24],
+      [374,-15.2,-7,-2.7,-14.5,-22.7,0,0,43,73,25],
+      [501,-15.2,-6.7,-3.6,-13.6,-33,0,0,30,43,52],
+      [293,-15.2,-6.6,-3.4,-12.8,-42.4,0,0,49,42,31],
+      [54,-15.2,-6.8,-3.2,-13.7,-33,0,0,30,52,53],
+      [104,-15.2,-7.1,-3.6,-14,-28.8,0,0,13,39,42],
+      [585,-15.2,-7.3,-3.3,-13.9,-30.5,0,0,31,66,42],
+      [58501,-15.2,-7.3,-3.3,-13.9,-30.5,0,0,31,66,42],
+      [58502,-15.2,-7.3,-3.3,-13.9,-30.5,0,0,31,66,42],
+      [58503,-15.2,-7.3,-3.3,-13.9,-30.5,0,0,31,66,42],
+      [447,-15.3,-6.6,-3.6,-13.3,-38.3,0,0,10,43,26],
+      [314,-15.3,-7.9,-3.5,-15,-18.8,0,0,7,47,68],
+      [220,-15.3,-7.2,-3.1,-13.5,-35.5,0,0,31,43,5],
+      [406,-15.3,-7.2,-3.6,-13,-41,0,0,0,36,5],
+      [418,-15.4,-7,-3.7,-13.7,-34.4,0,0,31,30,39],
+      [21,-15.4,-7.4,-3.6,-13.6,-35.8,0,0,31,49,42],
+      [425,-15.4,-7.7,-3.6,-14.6,-24.1,0,0,30,72,31],
+      [678,-15.4,-8.4,-3.3,-15.4,-15.5,0,0,72,29,39],
+      [67801,-15.4,-8.4,-3.3,-15.4,-15.5,0,0,72,29,39],
+      [53,-15.4,-7.2,-3,-14.8,-22.7,0,0,15,36,48],
+      [167,-15.5,-6.4,-3.5,-13.4,-39.6,0,0,56,23,36],
+      [507,-15.7,-6.9,-2.8,-14.9,-23.8,0,0,62,44,36],
+      [147,-15.7,-7.1,-3.4,-13.8,-36.9,0,0,5,31,42],
+      [540,-15.7,-7.2,-4,-14.1,-33.8,0,0,31,36,43],
+      [261,-15.7,-6.7,-3.4,-13.5,-40.8,0,0,31,52,49],
+      [692,-15.8,-7.1,-3.5,-14.6,-29.1,0,0,43,67,53],
+      [704,-15.9,-6.5,-3.6,-13.8,-38.8,0,0,66,42,60],
+      [264,-15.9,-7.4,-3.4,-15.4,-21.9,0,0,45,60,64],
+      [599,-15.9,-5.9,-2.6,-15.1,-24.9,0,0,65,73,43],
+      [16,-15.9,-7.7,-3.8,-14,-37.7,0,0,31,30,7],
+      [255,-15.9,-8,-3.6,-14.6,-31.3,0,0,28,13,31],
+      [390,-16,-8.4,-3.3,-14.7,-30.8,0,0,70,28,1],
+      [7,-16,-7.3,-3.5,-14.6,-31.6,0,0,42,43,53],
+      [339,-16,-7.4,-3.2,-14.2,-36.3,0,0,43,10,28],
+      [605,-16.1,-7.8,-3.7,-15.1,-27.4,0,0,72,31,42],
+      [393,-16.1,-7.3,-3.7,-14.8,-31.3,0,0,30,53,67],
+      [204,-16.2,-7.1,-3.2,-14.6,-34.1,0,0,45,42,65],
+      [155,-16.2,-8.1,-3,-14.9,-30.8,0,0,31,10,28],
+      [396,-16.2,-7.1,-3.6,-14.2,-39.1,0,0,31,49,24],
+      [63,-16.3,-7.3,-3.8,-14.4,-37.1,0,0,31,30,39],
+      [172,-16.3,-7.5,-4.1,-14.1,-42.1,0,0,31,42,39],
+      [17201,-16.3,-7.5,-4.1,-14.1,-42.1,0,0,31,42,39],
+      [676,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67601,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67602,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67603,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67604,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67605,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67606,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67607,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67608,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [67609,-16.3,-7.7,-3.1,-15.7,-23.3,0,0,39,28,42],
+      [511,-16.4,-6.8,-3.9,-14.9,-33,0,0,31,11,42],
+      [420,-16.4,-7.5,-3.7,-14.8,-34.9,0,0,31,66,42],
+      [283,-16.5,-7.2,-3.5,-14.5,-39.1,0,0,36,31,46],
+      [527,-16.5,-7.6,-3.8,-15.5,-28,0,0,52,72,31],
+      [276,-16.6,-7.5,-3.8,-14.7,-37.7,0,0,31,24,34],
+      [509,-16.6,-7.6,-3.7,-14.7,-38.5,0,0,31,44,4],
+      [595,-16.7,-8.5,-3.8,-15.5,-29.9,0,0,31,44,7],
+      [343,-16.7,-7.9,-3.8,-15.5,-29.6,0,0,30,31,72],
+      [403,-16.7,-7.8,-3.6,-14.7,-39.4,0,0,31,36,65],
+      [661,-16.7,-7.7,-3.6,-15,-36.6,0,0,31,49,30],
+      [191,-16.7,-7.7,-3.8,-14.5,-41.6,0,0,31,36,42],
+      [290,-16.8,-7,-3.4,-14.9,-38,0,0,30,3,43],
+      [307,-16.8,-8.5,-4.2,-15.2,-34.6,0,0,36,66,63],
+      [252,-16.8,-7.8,-3.8,-15.1,-36.6,0,0,31,11,12],
+      [190,-16.8,-7.9,-3.4,-15.7,-29.9,0,0,12,10,66],
+      [513,-16.9,-7.1,-3.2,-15.7,-30.8,0,0,70,28,1],
+      [273,-17,-7.3,-3.9,-15.1,-38.5,0,0,31,42,39],
+      [4,-17,-8.4,-3.1,-15.8,-31.3,0,0,70,10,28],
+      [161,-17,-8.4,-3.9,-14.9,-41.9,0,0,36,5,31],
+      [433,-17.1,-7.8,-4.1,-15.9,-30.2,0,0,72,43,31],
+      [133,-17.1,-8.3,-3.6,-15.5,-36,0,0,49,60,66],
+      [656,-17.2,-7.9,-3.5,-15.6,-35.5,0,0,52,1,36],
+      [270,-17.2,-8.3,-3.7,-15.1,-41,0,0,31,36,39],
+      [515,-17.3,-6.8,-3.4,-15.4,-38,0,0,30,52,31],
+      [287,-17.3,-7.7,-3.2,-15.6,-36,0,0,5,30,36],
+      [50,-17.3,-7.5,-3.7,-15.4,-39.6,0,0,46,30,31],
+      [183,-17.4,-7.8,-4,-15.9,-34.6,0,0,24,52,30],
+      [506,-17.5,-8.7,-3.5,-15.5,-39.1,0,0,43,44,48],
+      [427,-17.5,-7.6,-3.4,-16,-33.5,0,0,12,43,44],
+      [495,-17.5,-7.7,-3.9,-16.2,-32.4,0,0,43,42,31],
+      [309,-17.6,-8.9,-4.2,-16,-35.5,0,0,31,36,42],
+      [202,-17.6,-9.5,-4,-16.7,-27.7,0,0,72,31,53],
+      [522,-17.6,-8.8,-3.8,-15.8,-38.5,0,0,36,42,44],
+      [19,-17.7,-7.3,-3.7,-15.7,-40.2,0,0,31,36,42],
+      [13,-17.7,-8.6,-4,-15.5,-43,0,0,56,42,36],
+      [694,-17.7,-9,-4,-16,-37.1,0,0,36,44,42],
+      [399,-17.8,-8.3,-3.6,-15.7,-40.8,0,0,28,43,31],
+      [456,-17.8,-8.6,-3.7,-16.5,-32.7,0,0,5,28,46],
+      [265,-17.9,-8,-4,-15.8,-41.3,0,0,49,42,66],
+      [10,-17.9,-7.7,-4,-15.8,-42.7,0,0,5,7,3],
+      [129,-18,-8.3,-4.1,-15.9,-41.6,0,0,31,39,36],
+      [236,-18,-8,-3.7,-15.8,-42.7,0,0,36,44,39],
+      [239,-18,-9.7,-4,-16.9,-31.6,0,0,31,44,42],
+      [616,-18.1,-8.1,-3.3,-16.5,-36,0,0,49,4,65],
+      [266,-18.1,-8.2,-3.5,-16.1,-41,0,0,49,65,43],
+      [268,-18.1,-8.2,-3.5,-16.1,-41,0,0,49,65,43],
+      [14,-18.3,-8.2,-3.6,-16.2,-42.4,0,0,56,42,44],
+      [401,-18.3,-8,-3.8,-16.3,-41.3,0,0,1,42,49],
+      [415,-18.4,-9,-4.2,-16.5,-40.2,0,0,31,5,42],
+      [52,-18.4,-7.7,-3.9,-16.8,-36.9,0,0,30,42,43],
+      [90025,-18.4,-9.1,-4,-17,-34.6,0,0,46,31,44],
+      [90225,-18.4,-9.1,-4,-17,-34.6,0,0,46,31,44],
+      [263,-18.5,-8.9,-3.8,-16.5,-41.6,0,0,43,28,42],
+      [298,-18.6,-8.5,-4.3,-16.6,-41.9,0,0,31,55,56],
+      [664,-18.7,-8.3,-3.6,-16.6,-42.4,0,0,31,44,49],
+      [665,-18.7,-8.7,-4.3,-16.7,-41.6,0,0,31,65,46],
+      [677,-18.8,-9.1,-4.1,-18,-28.8,0,0,72,31,66],
+      [659,-18.9,-8.8,-3.9,-16.8,-41.9,0,0,66,5,28],
+      [11,-19.2,-8.4,-3.9,-17.2,-42.1,0,0,44,49,66],
+      [412,-19.3,-8.4,-4.2,-17.3,-42.1,0,0,42,39,15],
+      [41201,-19.3,-8.4,-4.2,-17.3,-42.1,0,0,42,39,15],
+      [41202,-19.3,-8.4,-4.2,-17.3,-42.1,0,0,42,39,15],
+      [349,-19.6,-8.3,-4,-17.6,-42.7,0,0,31,39,13],
+      [602,-20,-9.5,-4.1,-18.1,-40.5,0,0,44,31,46],
+      [201,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20101,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20102,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20103,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20104,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20105,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20106,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20107,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20108,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20109,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20110,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20111,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20112,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20113,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20114,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20115,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20116,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20117,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20118,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20119,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20120,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20121,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20122,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20123,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20124,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20125,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20126,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [20127,-20.1,-9.2,-4.5,-18.3,-39.9,0,0,31,43,5],
+      [100,-20.4,-10.7,-4.4,-19.7,-29.1,0,0,5,31,65],
+      [213,-20.5,-10.8,-4.6,-18.9,-38.8,0,0,5,65,53],
+      [235,-20.9,-11,-4.7,-19,-42.4,0,0,36,31,28],
+      [360,-21.2,-10,-4.7,-19.5,-40.2,0,0,31,53,5]],"teams":[[103,589,464,609,250,72481],
+      [103,589,464,609,64602,72481],
+      [103,589,464,697,250,72481],
+      [103,464,609,697,250,72481],
+      [103,464,697,445,250,72481],
+      [464,697,437,55501,250,72481],
+      [103,464,697,445,382,72481],
+      [103,589,464,609,64602,70031],
+      [103,464,609,697,64602,70031],
+      [103,464,697,437,64602,70031],
+      [103,589,464,609,250,70031],
+      [103,589,609,697,64602,70031],
+      [103,589,697,437,64602,70031],
+      [103,589,437,435,64602,70031],
+      [464,609,697,445,250,72481],
+      [464,697,445,55501,250,72481],
+      [103,464,609,437,64602,70031],
+      [103,464,609,697,250,70031],
+      [103,464,609,437,250,70031],
+      [103,609,437,445,250,70031],
+      [103,464,609,55501,250,72481],
+      [103,589,464,697,250,70031],
+      [103,589,697,437,250,70031],
+      [103,589,437,445,250,70031],
+      [103,697,437,55501,250,70031],
+      [103,437,55501,435,250,70031],
+      [103,609,697,445,64602,70031],
+      [103,437,445,55501,64602,70031],
+      [103,609,697,437,64602,70031],
+      [589,464,609,697,64602,72481],
+      [103,589,609,445,64602,70031],
+      [103,589,464,437,64602,70031],
+      [103,589,464,437,445,70031],
+      [103,589,464,437,382,70031],
+      [103,589,609,697,250,72481],
+      [103,589,697,437,250,72481],
+      [103,589,437,445,250,72481],
+      [103,589,437,435,250,72481],
+      [103,589,609,437,250,72481],
+      [103,697,437,445,64602,70031],
+      [103,697,437,445,382,70031],
+      [103,697,445,435,382,70031],
+      [103,589,464,445,250,72481],
+      [589,464,609,435,250,72481],
+      [103,464,609,697,64602,72481],
+      [103,589,464,697,64602,70031],
+      [103,589,609,437,64602,70031],
+      [103,589,609,697,250,70031],
+      [103,589,609,437,250,70031],
+      [103,589,609,437,55501,250],
+      [103,437,445,435,64602,70031],
+      [103,464,437,445,64602,70031],
+      [103,464,437,445,382,70031]],"runs":[[145,145,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],
+      [144,144,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],
+      [146,146,0,222,1,246,1,246,2,300,2,300,2,300,2,300,2,300,2,300,0,225,1,251,1,251,2,300,2,300,2,300,2,300,2,300,2,300],
+      [150,150,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [151,151,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [250,250,0,23,0,23,0,23,3,278,3,278,4,279,5,273,6,293,6,293,0,23,0,23,0,23,3,279,3,279,4,279,5,273,6,293,6,293],
+      [249,249,0,289,1,296,1,296,1,296,1,296,1,296,1,296,1,296,1,296,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289],
+      [251,251,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [377,377,0,0,1,39,7,275,8,265,9,296,9,296,9,296,9,296,9,296,0,0,1,43,7,276,8,267,9,296,9,296,9,296,9,296,9,296],
+      [378,378,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [379,379,0,276,0,276,10,282,10,282,10,282,10,282,10,282,10,282,10,282,0,276,0,276,10,282,10,282,10,282,10,282,10,282,10,282,10,282],
+      [383,383,0,202,1,290,10,297,10,297,10,297,10,297,10,297,10,297,10,297,0,206,1,291,10,297,10,297,10,297,10,297,10,297,10,297,10,297],
+      [382,382,0,0,1,0,7,60,11,90,12,131,12,131,12,131,12,131,13,212,0,0,1,0,7,63,11,92,12,131,12,131,12,131,12,131,13,212],
+      [385,385,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],
+      [386,386,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [386,38601,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [386,38602,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [386,38603,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [480,480,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [482,482,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [483,483,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [484,484,0,269,1,285,7,298,7,298,7,298,7,298,7,298,7,298,7,298,0,269,1,285,7,298,7,298,7,298,7,298,7,298,7,298,7,298],
+      [487,487,0,286,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299,0,279,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299],
+      [48701,48701,0,291,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300,0,290,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],
+      [485,485,0,1,0,1,0,1,3,7,3,7,14,211,15,285,15,285,15,285,0,1,0,1,0,1,3,7,3,7,14,211,15,285,15,285,15,285],
+      [486,486,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [643,643,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [644,644,0,190,1,295,1,295,1,295,1,295,1,295,1,295,1,295,1,295,0,190,1,295,1,295,1,295,1,295,1,295,1,295,1,295,1,295],
+      [646,646,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [64601,64601,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [64602,64602,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295],
+      [638,638,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],
+      [639,639,0,6,1,55,7,282,7,282,16,288,16,288,16,288,16,288,16,288,0,6,1,58,7,284,7,284,16,289,16,289,16,289,16,289,16,289],
+      [640,640,0,273,0,273,10,300,10,300,10,300,10,300,10,300,10,300,10,300,0,273,0,273,10,300,10,300,10,300,10,300,10,300,10,300,10,300],
+      [649,649,0,63,0,63,10,159,17,148,18,186,19,264,20,287,20,287,20,287,0,68,0,68,10,159,17,148,18,186,19,264,20,291,20,291,20,291],
+      [494,494,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [648,648,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [64801,64801,0,229,0,229,10,299,10,299,10,299,10,299,10,299,10,299,10,299,0,229,0,229,10,299,10,299,10,299,10,299,10,299,10,299,10,299],
+      [647,647,0,0,0,0,10,71,21,88,22,168,23,198,24,235,24,235,25,272,0,0,0,0,10,72,21,88,22,168,23,198,24,235,24,235,25,272],
+      [645,645,0,0,1,212,7,270,11,258,11,258,26,268,27,276,27,276,27,276,0,0,1,212,7,270,11,258,11,258,26,268,27,276,27,276,27,276],
+      [64101,64101,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297],
+      [64201,64201,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],
+      [64501,64501,0,0,1,222,7,243,8,264,28,269,28,269,28,269,28,269,28,269,0,0,1,225,7,243,8,264,28,269,28,269,28,269,28,269,28,269],
+      [716,716,0,174,0,174,10,300,10,300,10,300,10,300,10,300,10,300,10,300,0,174,0,174,10,300,10,300,10,300,10,300,10,300,10,300,10,300],
+      [717,717,0,210,1,260,1,260,29,299,29,299,29,299,29,299,29,299,29,299,0,210,1,260,1,260,29,299,29,299,29,299,29,299,29,299,29,299],
+      [718,718,0,0,1,45,7,111,11,115,11,115,30,166,30,166,30,166,30,166,0,0,1,44,7,106,11,119,11,119,30,167,30,167,30,167,30,167],
+      [719,719,0,0,1,0,7,0,7,0,31,11,32,13,32,13,33,62,33,62,0,0,1,0,7,0,7,0,31,11,32,13,32,13,33,62,33,62],
+      [720,720,0,97,0,97,0,97,34,112,35,214,36,247,36,247,36,247,37,291,0,105,0,105,0,105,34,120,38,228,36,255,36,255,36,255,37,294],
+      [72001,72001,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [721,721,0,0,1,0,7,0,11,0,9,6,39,28,39,28,40,95,41,146,0,0,1,0,7,0,11,1,9,6,39,28,39,28,40,95,41,146],
+      [488,488,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [491,491,0,19,0,19,0,19,2,28,2,28,42,46,42,46,42,46,43,103,0,19,0,19,0,19,2,28,2,28,42,46,42,46,42,46,43,103],
+      [492,492,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [49201,49201,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297],
+      [384,384,0,27,1,293,1,293,44,293,44,293,44,293,44,293,44,293,44,293,0,32,1,293,1,293,44,293,44,293,44,293,44,293,44,293,44,293],
+      [243,243,0,39,1,283,1,283,45,294,45,294,45,294,45,294,45,294,45,294,0,40,1,277,1,277,45,293,45,293,45,293,45,293,45,293,45,293],
+      [244,244,0,5,0,5,0,5,3,286,3,286,3,286,3,286,3,286,3,286,0,6,0,6,0,6,3,291,3,291,14,299,14,299,14,299,14,299],
+      [245,245,0,0,1,37,7,277,11,293,46,293,46,293,46,293,46,293,46,293,0,0,1,44,7,275,11,292,46,294,46,294,46,294,46,294,46,294],
+      [380,380,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [381,381,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [481,481,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [641,641,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],
+      [642,642,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],
+      [71501,71501,0,135,0,135,10,213,47,209,48,274,48,274,49,296,49,296,49,296,0,150,0,150,10,220,47,217,48,277,48,277,49,299,49,299,49,299],
+      [71502,71502,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
+      [73801,73801,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,295,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],
+      [73811,73811,0,296,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],
+      [73841,73841,0,51,1,297,1,297,1,297,1,297,1,297,1,297,1,297,1,297,0,58,1,297,1,297,1,297,1,297,1,297,1,297,1,297,1,297],
+      [77191,77191,0,0,0,0,7,0,45,8,31,118,32,140,32,140,33,219,33,219,0,0,0,0,7,0,45,8,31,118,32,140,32,140,33,219,33,219],
+      [73821,73821,0,0,1,0,7,23,45,24,12,55,12,55,12,55,12,55,50,101,0,0,1,0,7,23,45,24,12,55,12,55,12,55,12,55,50,101],
+      [73831,73831,0,0,1,0,7,0,7,0,7,0,51,1,51,1,52,214,52,214,0,0,1,0,7,0,7,0,7,0,51,1,51,1,52,214,52,214],
+      ["kanto",0,0,99,1,164,1,164,1,164,1,164,1,164,1,164,1,164,1,164,0,109,1,164,1,164,1,164,1,164,1,164,1,164,1,164,1,164],
+      ["johto",0,0,149,1,164,1,164,1,164,1,164,1,164,1,164,1,164,1,164,0,152,1,164,1,164,1,164,1,164,1,164,1,164,1,164,1,164],
+      ["hoenn",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
+      ["sinnoh",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
+      ["unova",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
+      ["kalos",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164]]};}
 
   // 0.6.231 / 0.6.232 共用数值表。仅物种名、属性、战斗参数与升级条件，无存档和远程依赖。
   function readEliteData() { return {
