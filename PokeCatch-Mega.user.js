@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.17.0
-// @description  Mega 石收集进度与可选挂机。精英培养支持存档试算、全图鉴选材、资源预算和精英换人。
+// @version      1.18.0
+// @description  只读查看 Mega 石收集进度。按存档试算普通与异色首领的胜率、配队和培养收益，支持全图鉴选材。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
 // @grant        GM_getValue
@@ -11,15 +11,16 @@
 
 (() => {
   "use strict";
-  // 沿用安装标识、面板入口和配置键，避免升级后出现两个面板或丢失偏好。
-  if (window.PCG_MEGA != null) return;
-  const VERSION = '1.17.0';
-  const CFG_KEY = "pcgMegaCfgV1";
+  // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
+  if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
+  const VERSION = '1.18.0';
+  const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
     '/bundle/app.221fb9ce33.js': 'v0.6.23',
     '/bundle/app.95e43dca13.js': 'v0.6.231',
-    '/bundle/app.5718a4349b.js': 'v0.6.232'
+    '/bundle/app.5718a4349b.js': 'v0.6.232',
+    '/bundle/app.b2c3cb2405.js': 'v0.6.233'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -103,9 +104,6 @@
     cut('daily',',SAFARI_DAYS:',',LEGEND_ZONE:');
     cut('berry',',ITEM_EVENT_CHANCE:',',UNDERGROUND:');
     cut('adventure','.LEAGUE_TEAMS=', '.Underground=function()');
-    cut('optimize','.EventTeam=function()', '}(),function(){');
-    for(const screen of ['map','team','adventure'])
-      cut('ui-'+screen,'.Screens.'+screen+'={','}(),','}(),function(){');
     cut('dex','.POKEDEX=', '.EVOLUTIONS=');
     cut('moves','.MOVES=', '.ITEM_NAMES=');
     cut('damage','.TYPE_CHART=', '.I18n=');
@@ -185,7 +183,8 @@
       "2bb2cf2fac312af7e2bd441b"
     ],
     "routes": [
-      "18584505c326b88ad3a963ca"
+      "18584505c326b88ad3a963ca",
+      "3193e08d26c71bd8659b0cb4"
     ],
     "tiers": [
       "f6667583c8172e213116833a"
@@ -202,19 +201,6 @@
     "adventure": [
       "3aabe0950d5adfcaa76b56b2",
       "77b47adacbc90ada4b07d1d2"
-    ],
-    "optimize": [
-      "73f54ee51163369f3a8529d7",
-      "692f6ca83a82801f1adbd2ba"
-    ],
-    "ui-map": [
-      "b0c097b7d4c72e36a7df0ad4"
-    ],
-    "ui-team": [
-      "07ba0089cfd8bf527aea6776"
-    ],
-    "ui-adventure": [
-      "0454a14f5619d03f669b5c6d"
     ],
     "dex": [
       "87bed544e65a8da5a870954a"
@@ -275,13 +261,12 @@
   const CHECK_GROUPS = {
     prediction:'save seed weather clock stones drops raids raidConfig wildRoll raidRoll spotRoll take',
     shared:'evolution forms world adventure game',
-    auto:'encounters routes tiers wildConfig daily berry optimize ui-map ui-team ui-adventure',
     elite:'save weather clock dex moves damage status levels night slots exp combat boss round rank candies accuracy gems zones megaRaid'
   };
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>[
-    path,{path,label,mode:'known',prediction:true,auto:true,elite:["95e43dca13","5718a4349b"].includes(path.split('.')[1])}
+    path,{path,label,mode:'known',prediction:true,elite:["95e43dca13","5718a4349b","b2c3cb2405"].includes(path.split('.')[1])}
   ]));
-  const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,auto:false,elite:false};
+  const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
   let pendingClient = null;
 
   async function checksum(bytes) {
@@ -301,10 +286,9 @@
     }
     const passes = key=>CHECK_GROUPS[key].split(' ').every(k=>CHECKSUMS[k] && !bad.has(k));
     const prediction = passes('prediction');
-    const auto = prediction && passes('shared') && passes('auto');
     const elite = passes('shared') && passes('elite');
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
-    return {label:version?'v'+version:id,mode:'checked',prediction,auto,elite,changed:[...bad]};
+    return {label:version?'v'+version:id,mode:'checked',prediction,elite,changed:[...bad]};
   }
 
   async function probeClient(record) {
@@ -334,8 +318,6 @@
     }
     Object.assign(record,result);
     CACHE.bundle='';
-    if(!CFG.auto) checkRestore=true;
-    if(result.auto && CFG.auto) AUTO.message='';
     updatePanel();
   }
 
@@ -364,23 +346,18 @@
     if(c.mode==='waiting')return '等待游戏载入';
     if(c.mode==='checking')return feature==='elite'?'正在校验新版本，暂停试算':'正在校验新版本，通过后自动恢复';
     if(c.mode==='failed')return feature==='elite'?'版本校验失败，已暂停试算。点刷新重试':'版本校验失败，已暂停。点刷新重试';
-    if(c.mode==='unavailable')return '当前游戏构建尚未校验，已暂停试算与挂机。请刷新游戏或更新脚本';
+    if(c.mode==='unavailable')return '当前游戏构建尚未校验，已暂停预测与试算。请刷新游戏或更新脚本';
     if(c.problem)return c.problem;
     if(feature==='elite')return '精英规则未通过校验，已暂停试算，请更新脚本';
-    if(!c.prediction)return '预测规则未通过校验，预测与挂机暂停，请更新脚本';
-    return '挂机规则未通过校验，自动操作暂停，请更新脚本';
+    return '预测规则未通过校验，已暂停预测，请更新脚本';
   }
-
+  function routesOk(c){
+    return !c.changed?.some(x=>['encounters','routes','tiers','wildConfig','daily','berry','world','evolution','forms'].includes(x));
+  }
   function checkSummary(c) {
     if (c.mode!=='checked') return '';
-    const list=[['prediction','预测'],['auto','挂机'],['elite','精英']];
+    const list=[['prediction','预测'],['elite','精英']];
     return list.map(([k,title])=>title+(c[k]?'✓':'暂停')).join(' · ');
-  }
-  function canOperate(path,save) {
-    const c=clientFor(path);
-    if(!c.auto) return false;
-    if(c.mode==='known')return true;
-    return clientState(path,save).auto;
   }
   function clientState(path,save) {
     const c=clientFor(path);
@@ -392,12 +369,8 @@
     const validMega=storage && dict(m) && dict(m.g) && dict(m.s) && ['r','n','q'].every(k=>m[k]===undefined||dict(m[k]));
     const prediction=c.prediction && validMega;
     const elite=c.elite && roster && dict(save.dex);
-    const auto=!!(c.auto && prediction && roster && Array.isArray(save.adv.nodes) && validLoops(save.adv.loops) &&
-      document.querySelector('#screen-adventure') && document.querySelector('#screen-map #map-root') &&
-      document.querySelector('#chapter-btn') && document.querySelector('#screen-team #pc-grid') &&
-      document.querySelector('#modal-root'));
-    const problem=!validMega ? '存档字段不匹配，已暂停预测和挂机' : c.auto&&!auto ? '等待队伍、地图和循环数据就绪' : '';
-    return {...c,prediction,elite,auto,problem};
+    const problem=!validMega?'存档字段不匹配，已暂停预测':'';
+    return {...c,prediction,elite,problem};
   }
 
 
@@ -601,7 +574,7 @@
       (window.open ? '本团战时段 ' : '下一团战时段 ') + windowLabel + '（设备当地时间）';
     var entrance = '开放后，地图选本章节 → 超级团体战 → 挑战';
     return timing + ' · ' + entrance + '，击败' + target + '才计数' +
-      (entry.when ? '。需' + CH_W[entry.when] + '，以游戏入口为准' : '。普通章节挂机不会计数');
+      (entry.when ? '。需' + CH_W[entry.when] + '，以游戏入口为准' : '。普通章节循环不会计数');
   }
 
   // 每个目标维护尚缺的颜色。野外和隐藏点只会给缺少的颜色，团战按首领颜色结算。
@@ -860,8 +833,6 @@
     };
   }
 
-  /* ---------- 自动挂机 ---------- */
-  // 候选章节和路段来自同一游戏构建的遭遇表。最终使用地图自己的显示和按钮确认。
   // 离线汇总自游戏遭遇表。路段按名称、野怪数、白天和夜间遭遇池编号记录。
   var FARM_ROUTES = {
     "venusaurite": {"family":[1,2,3],"names":"妙蛙种子、妙蛙草、妙蛙花","places":[{"ch":0,"areas":[["Forêt de Jade",4,2,-1]]},{"ch":7,"areas":[["Forêt de Jade",3,10,-1]]}]},
@@ -1181,648 +1152,13 @@
     32: [74,79682,75,28458,228,79682,229,28458,434,108139,77,86511,41,53121,42,18972,54,53121,55,18972,75,72093,111,57674,185,57674,203,43256,402,43256,412,25020,413,8936,118,21248,119,7589,129,21248,130,7589,415,20877,416,7456,420,16680,421,5957,265,7923,266,2830,267,566,190,6693,424,2390,214,5695,446,2235]
   };
 
-  var RAID_BOSSES = {
-    slowbronite: 70801, gyaradosite: 71301, absolite: 73591, abomasite: 74601, pidgeotite: 70181,
-    manectite: 73101, altarianite: 73341, glalitite: 73621, sharpedonite: 73191, lucarionite: 74481
-  };
-  var AUTO = {
-    message: '', profile: '', schedule: null, farm: null, forecast: null, openedMap: false, fruitCheck: null,
-    manualUntil: 0, retryAt: 0, blocked: new Map(), rain: new Set(), last: '', skip: '', raidDelay: null, berryRetry: 0, fruitNote: ''
-  };
-
-  /* ---------- 仅在本机保留最近的挂机事件 ---------- */
-  var LOG_PREFIX = 'pcgMegaHistoryV1:', LOG_LIMIT = 300, LOG_PAGE = 8;
-  var LOG_TYPES = { all:'全部',target:'目标',stone:'进化石',fruit:'树果',alert:'提醒',session:'统计' };
-  var LOG_DATE = new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',
-    minute:'2-digit',second:'2-digit',hourCycle:'h23'});
-  var JOURNAL = { owner:'', rows:[], open:false, type:'all', page:0, error:'', dirty:true };
-  function loadJournal(owner,refresh) {
-    if (owner === JOURNAL.owner) {
-      if (!refresh || JOURNAL.error) return;
-      JOURNAL.dirty = true;
-    } else Object.assign(JOURNAL,{owner:owner, rows:[], open:false, type:'all', page:0, error:'', dirty:true});
-    if (!owner) return;
-    try {
-      var list = JSON.parse(localStorage.getItem(LOG_PREFIX + owner) || '[]');
-      if (!Array.isArray(list)) throw Error('记录格式异常');
-      JOURNAL.rows = list.filter(function (r) {
-        return r && Number.isSafeInteger(r.at) && r.at > 0 && r.at < 8640000000000000 &&
-          typeof r.text === 'string' && r.text.length <= 240 &&
-          Object.prototype.hasOwnProperty.call(LOG_TYPES,r.type) && r.type !== 'all';
-      }).slice(0,LOG_LIMIT);
-    } catch (e) { JOURNAL.error = '历史读取失败，本页新增记录仅临时保留'; }
-  }
-  function recordEvent(type,text,at) {
-    if (!TRACK.owner || TRACK.owner !== JOURNAL.owner) return;
-    JOURNAL.rows.unshift({ type:type, text:text.slice(0,240), at:at });
-    if (JOURNAL.rows.length > LOG_LIMIT) JOURNAL.rows.length = LOG_LIMIT;
-    JOURNAL.dirty = true;
-    if (JOURNAL.error) return;
-    try { localStorage.setItem(LOG_PREFIX + JOURNAL.owner,JSON.stringify(JOURNAL.rows)); }
-    catch (e) { JOURNAL.error = '历史保存失败，本页新增记录仅临时保留'; }
-  }
-  // 只记录同一训练家在连续采样期间新增的持有状态，不把存量当成新掉落。
-  function recordStones(save,now) {
-    var m = save.mega, rows = CACHE.rows;
-    if (!m || !rows) { TRACK.owned = null; return; }
-    var before = TRACK.owned, after = new Set();
-    var continuous = before && now >= TRACK.checked && now - TRACK.checked <= 90000;
-    for (var row of rows.ch.concat(rows.wild,rows.spot,rows.other)) {
-      for (var color of ['g','s']) {
-        if (!ownedTbl(m[color],row.key)) continue;
-        var key = color + ':' + row.key;
-        if (after.has(key)) continue;
-        after.add(key);
-        if (continuous && !before.has(key)) {
-          recordEvent('stone','新增持有 · ' + (color === 'g' ? '普通' : '闪光') + ' · ' + row.name,now);
-        }
-      }
-    }
-    TRACK.checked = now;
-    TRACK.owned = after;
-  }
-  function summarizeTarget(now) {
-    var t = TRACK.current;
-    if (!t) return;
-    if (t.ms >= 60000 || t.hits) {
-      var speed = t.ms >= 60000 ? ' · ' + Number((t.hits * 3600000 / t.ms).toFixed(1)) + ' 场/小时' : '';
-      recordEvent('session',t.name + ' · ' + (t.raid ? '胜利 ' : t.spot ? '有效判定 ' : '有效战斗 ') + t.hits +
-        (t.spot ? ' 次 · ' : ' 场 · ') + Math.floor(t.ms/60000) + ' 分 ' + Math.floor(t.ms/1000)%60 +
-        ' 秒' + (t.spot ? speed.replace('场/','次/') : speed),now);
-    }
-    TRACK.current = null;
-    TRACK.active = false;
-  }
-  function showJournal() {
-    if (!bodyEl || !CFG.hud || CFG.folded) return;
-    var box = bodyEl.querySelector('[data-journal]');
-    if (!box || (!JOURNAL.dirty && box.hasChildNodes())) return;
-    JOURNAL.dirty = false;
-    box.replaceChildren();
-    if (!JOURNAL.owner) { box.textContent = '请先进入游戏，再查看记录。'; return; }
-    function append(parent,tag,text,cls) {
-      var el = document.createElement(tag);
-      if (cls) el.className = cls;
-      if (text) el.textContent = text;
-      parent.appendChild(el);
-      return el;
-    }
-    function button(parent,title,act) {
-      var btn = append(parent,'button',title);
-      btn.type = 'button';
-      btn.dataset.act = act;
-      return btn;
-    }
-    if (JOURNAL.error) append(box,'div',JOURNAL.error,'log-error');
-    if (!JOURNAL.open) return;
-    var filters = append(box,'div','','log-tools');
-    for (var type of Object.keys(LOG_TYPES)) {
-      var filter = button(filters,LOG_TYPES[type],'log-filter');
-      filter.dataset.kind = type;
-      filter.setAttribute('aria-pressed',String(type === JOURNAL.type));
-    }
-    var subset = JOURNAL.rows.filter(function (r) { return JOURNAL.type === 'all' || r.type === JOURNAL.type; });
-    var pages = Math.max(1,Math.ceil(subset.length/LOG_PAGE));
-    JOURNAL.page = Math.min(pages-1,Math.max(0,JOURNAL.page));
-    var first = JOURNAL.page * LOG_PAGE;
-    for (var r of subset.slice(first,first+LOG_PAGE)) {
-      var item = append(box,'div','','log-entry');
-      append(item,'time',LOG_DATE.format(r.at));
-      append(item,'span',r.text,'log-' + r.type);
-    }
-    if (!subset.length) append(box,'div','暂无记录','mmeta');
-    if (pages > 1) {
-      var bar = append(box,'div','','log-tools');
-      button(bar,'较新','log-prev').disabled = !JOURNAL.page;
-      append(bar,'span',(JOURNAL.page+1) + ' / ' + pages);
-      button(bar,'较早','log-next').disabled = JOURNAL.page >= pages-1;
-    }
-    append(box,'div','本机按训练家保留最近 ' + LOG_LIMIT + ' 条。时间为设备观察时间。','mmeta');
-  }
-
-  /* ---------- 实测挂机效率。单独使用现实时间，不参与选图排序。 ---------- */
-  var TRACK = { owner:'', current:null, active:false, alert:'', alertKey:'' };
-  function resetTracking(owner) {
-    TRACK.owner = owner;
-    TRACK.owned = null;
-    TRACK.blocker = '';
-    TRACK.current = null;
-    TRACK.active = false;
-    TRACK.alert = TRACK.alertKey = '';
-    showAlert();
-  }
-
-  function observedCount(target,save) {
-    return counter(target.raid ? save.mega?.r : target.spot ? save.mega?.q : save.mega?.n,target.key);
-  }
-  function remainingFor(target) {
-    var rows = CACHE.rows;
-    if (!rows) return Infinity;
-    var list = target.raid ? rows.ch : target.spot ? rows.spot : rows.wild;
-    var left = Infinity;
-    for (var r of list) {
-      if ((target.raid || target.spot ? r.key : r.tag) === target.key && !r.notice && !r.unconfirmed) {
-        if (Math.min(r.remN,r.remS) < left) {
-          left = Math.min(r.remN,r.remS);
-          target.variant = r.remN <= r.remS ? '普通' : '闪光';
-        }
-      }
-    }
-    return left;
-  }
-  function readPoint(t,save,now) {
-    var adv = save.adv || {};
-    return { at:now, count:observedCount(t,save), runs:countValue(adv.runs), battles:countValue(save.stats?.battles) };
-  }
-  function trackingHere(t,save,now) {
-    var adv = save.adv;
-    if (!adv || !classicAdventure() || adv.pending || adv.event || adv.tower || adv.league ||
-        document.querySelector('#modal-root.open,#evt-pick.open') || now < AUTO.manualUntil || !validLoops(adv.loops)) return false;
-    return t.raid ? adv.zone?.mch === t.key && !adv.loops.length :
-      !adv.zone && adv.chapter === t.ch && sameLoops(adv.loops,[t.ch]);
-  }
-  function trackTarget(plan,save,now) {
-    var raid = !!plan.zone;
-    var key = raid || plan.spot ? plan.key : plan.tag;
-    var id = raid ? 'raid:' + key : plan.spot ? plan.id : 'wild:' + key + ':' + plan.ch;
-    var t = TRACK.current;
-    if (!t || t.id !== id) {
-      summarizeTarget(now);
-      t = TRACK.current = { id:id, raid:raid, key:key, name:plan.name, ch:plan.ch, ms:0, hits:0, last:null };
-      var where = raid ? CHAPTERS.find(function (e) { return e.key === key; })?.where : chapterName(plan.ch);
-      recordEvent('target',(raid ? '团战' : plan.spot ? '隐藏点' : '野外') + ' · ' + plan.name + ' · ' + where +
-        (plan.spot && plan.pending == null ? ' · ' + plan.required : ''),now);
-    }
-    t.spot = !!plan.spot;
-    t.pending = plan.pending;
-    t.name = plan.name;
-    t.left = remainingFor(t);
-    TRACK.active = trackingHere(t,save,now);
-    if (TRACK.active && !t.last) t.last = readPoint(t,save,now);
-  }
-  // 在切换前结算上个目标。页面长时间休眠、暂停或存档回退时重新取基准。
-  function sampleTarget(save,now) {
-    var t = TRACK.current;
-    if (!t || !TRACK.active || !trackingHere(t,save,now)) { TRACK.active = false; return; }
-    var last = t.last, point = readPoint(t,save,now);
-    t.last = point;
-    t.left = remainingFor(t);
-    if (!last || point.count == null || last.count == null) return;
-    var dt = now - last.at, gain = point.count - last.count;
-    if (dt < 0 || gain < 0) { TRACK.current = null; TRACK.active = false; return; }
-    if (dt > 90000) { resetStall(t); return; }
-    if (!dt) return;
-    t.ms += dt;
-    t.hits += gain;
-    var runs = !t.raid && point.runs != null && last.runs != null ? point.runs - last.runs : 0;
-    if (runs < 0 || (point.battles != null && last.battles != null && point.battles < last.battles)) {
-      resetStall(t); return;
-    }
-    var fought = point.battles != null && last.battles != null && point.battles > last.battles;
-    t.quiet = gain || runs || fought ? 0 : (t.quiet || 0) + dt;
-    t.noHit = gain ? 0 : (t.noHit || 0) + dt;
-    if (gain) t.dry = 0;
-    if (runs > 0) {
-      if (!gain) t.dry = (t.dry || 0) + Math.max(0,runs - (t.warm ? 0 : 1));
-      t.warm = true;
-    }
-  }
-  function resetStall(t) {
-    t.quiet = t.noHit = t.dry = 0;
-    t.warm = false;
-  }
-  function pauseTracking() {
-    TRACK.active = false;
-    if (TRACK.current) {
-      TRACK.current.last = null;
-      resetStall(TRACK.current);
-    }
-  }
-  function updateAlert(now,save) {
-    var t = TRACK.current, key = '', message = '';
-    var blocker = '';
-    if (!AUTO.forecast && now >= AUTO.manualUntil && (classicAdventure() || document.querySelector('#screen-map.active'))) {
-      blocker = document.querySelector('#modal-root.open,#evt-pick.open') ? '游戏弹窗' : save.adv?.pending ? '冒险选择' : '';
-    }
-    if (blocker !== TRACK.blocker) {
-      TRACK.blocker = blocker;
-      TRACK.blockedAt = now;
-    }
-    if (CACHE.rows?.warning) {
-      key = 'prediction';
-      message = CACHE.rows.warning;
-    } else if (AUTO.fruitCheck && now - AUTO.fruitCheck.at >= 15000) {
-      key = 'berry';
-      message = AUTO.fruitNote;
-    } else if (LOOP.retry > now) {
-      key = 'loop';
-      message = LOOP.message;
-    } else if (blocker && now - TRACK.blockedAt >= 120000) {
-      key = blocker;
-      message = blocker + '已等待 2 分钟，请先处理后再继续挂机。';
-    } else if (t && TRACK.active) {
-      if (t.quiet >= 300000) {
-        key = 'idle';
-        message = t.name + ' · 5 分钟未观察到战斗或通关进度，请检查游戏是否暂停、页面是否休眠。';
-      } else if (t.raid && t.noHit >= 300000) {
-        key = 'raid';
-        message = t.name + ' · 5 分钟没有新增团战胜场，请检查挑战结果和队伍。';
-      } else if (!t.raid && t.dry >= 5) {
-        key = 'dry';
-        if (t.spot) key = 'spot';
-        message = t.name + ' · 连续 ' + t.dry + (t.spot ? ' 轮没有新判定，请核对队伍、天气和战斗间隔。' :
-          ' 轮没有新增有效战斗。请核对时段、天气和目标家族，也可能只是未遇到目标。');
-      }
-    }
-    if (key && (key !== TRACK.alertKey || (key === 'prediction' && message !== TRACK.alert))) {
-      recordEvent('alert',message,now);
-    }
-    TRACK.alertKey = key;
-    TRACK.alert = message;
-    showAlert();
-  }
-  function showAlert() {
-    var message = CFG.auto && TRACK.owner === JOURNAL.owner ? TRACK.alert : '';
-    var el = bodyEl?.querySelector('[data-track-alert]');
-    var short = {dry:'连续 5 轮没遇到目标。请检查时间和天气。',idle:'5 分钟没进展，请检查游戏是否暂停。',
-      raid:'5 分钟没赢团战，请检查队伍。',berry:'树果效果未确认。用果已暂停，请检查背包。',
-      prediction:'掉落还没到账，已暂时跳过。'};
-    var notice = message && (short[TRACK.alertKey] || message);
-    if (el && el.textContent !== notice) el.textContent = notice;
-    sr?.querySelector('[data-act=home]')?.toggleAttribute('data-alert',!!message);
-    var btn = document.querySelector('#pcg-mega-fab');
-    if (btn) {
-      btn.toggleAttribute('data-alert',!!message);
-      btn.title = message || (CFG.auto ? 'Mega · 自动挂机开启' : 'Mega');
-    }
-  }
-  function etaText(ms) {
-    var mins = Math.ceil(ms / 60000);
-    if (mins < 60) return mins + ' 分钟';
-    var hours = Math.floor(mins / 60);
-    return hours + ' 小时' + (mins % 60 ? ' ' + (mins % 60) + ' 分钟' : '');
-  }
-  function showStats() {
-    showCurrent();
-    var el = bodyEl?.querySelector('[data-efficiency]');
-    if (!el) return;
-    var t = TRACK.current;
-    el.hidden = !CFG.auto || !t || TRACK.owner !== CFG.autoOwner || TRACK.owner !== JOURNAL.owner;
-    if (el.hidden) { el.textContent = ''; return; }
-    var secs = Math.floor(t.ms / 1000);
-    var enough = secs >= 60, rate = t.ms ? t.hits * 3600000 / t.ms : 0;
-    var speed = enough ? Number(rate.toFixed(1)) + ' 场/小时' : '采样中 · 满 1 分钟显示';
-    var eta = !TRACK.active ? '暂停计时' : !Number.isFinite(t.left) ? '等待下一目标' :
-      !enough || !t.hits ? '等待有效样本' : '预计还需 ' + etaText(t.left * t.ms / t.hits);
-    if (TRACK.active && enough && t.hits && t.raid && t.left * t.ms / t.hits >
-        (raidHour(Date.now()) + 1) * RAID_SLOT_MS - Date.now()) eta += ' · 可能跨时段';
-    var unit = t.raid ? '团战胜利' : t.spot ? '有效判定' : '有效战斗';
-    if (t.spot) speed = speed.replace('场/','次/');
-    var line = '挂机效率 · ' + t.name + '\n' + unit + ' ' + t.hits + (t.spot ? ' 次 · ' : ' 场 · ') +
-      Math.floor(secs/60) + ' 分 ' + (secs%60) + ' 秒 · ' + speed + '\n' +
-      '下次预测掉落 · ' + eta;
-    if (el.textContent !== line) el.textContent = line;
-  }
-
-  function showCurrent() {
-    var card = bodyEl?.querySelector('[data-current]');
-    if (!card) return;
-    var t = TRACK.owner === JOURNAL.owner && TRACK.active && CFG.auto && TRACK.current;
-    var title = card.querySelector('b'), state = card.querySelector('.running');
-    var detail = card.querySelector('.meta'), numbers = card.querySelector('.numbers');
-    var name = '', sub = '', remaining = '', estimate = '', label = '';
-    if (t) {
-      label = t.raid ? '正在打团战' : t.spot ? '正在刷隐藏点' : '正在刷野外';
-      if (t.raid && t.teamState) label += t.teamState === 'ok' ? ' · 队伍已优化' :
-        t.teamState === 'fallback' ? ' · 未确认优化' : ' · 沿用原队伍';
-      name = t.name;
-      sub = t.raid ? CHAPTERS.find(function (e) { return e.key === t.key; })?.where : chapterName(t.ch);
-      if (Number.isFinite(t.left)) remaining = t.variant + '还差 ' + t.left + (t.spot ? ' 次判定' : ' 场');
-      if (t.spot && t.pending != null) sub += ' · 已生成，等待拾取';
-      if (remaining && t.ms >= 60000 && t.hits > 0) {
-        var ms = t.left * t.ms / t.hits;
-        estimate = t.raid && ms > (raidHour(Date.now())+1)*RAID_SLOT_MS-Date.now() ?
-          '本时段可能不够' : '预计 ' + etaText(ms);
-      } else if (remaining) estimate = '正在估算时间';
-    } else if (CFG.auto) {
-      label = '挂机已开启';
-      sub = AUTO.message || '正在找目标…';
-    } else {
-      sub = LOOP.pending ? LOOP.message : AUTO.message;
-      if (!sub && LOOP.message.includes('已恢复')) sub = '已恢复原来的章节设置';
-    }
-    function fill(node,text) {
-      text = text || '';
-      if (node.textContent !== text) node.textContent = text;
-      node.hidden = !text;
-    }
-    fill(state,label); fill(title,name); fill(detail,sub);
-    fill(numbers.firstElementChild,remaining); fill(numbers.lastElementChild,estimate);
-    numbers.hidden = !remaining;
-    card.hidden = !(label || name || sub);
-  }
-
-  function setAutoStatus(message) {
-    AUTO.message = message;
-    showCurrent();
-    var label = bodyEl && bodyEl.querySelector('[data-auto-status]');
-    if (label && label.textContent !== message) label.textContent = message;
-    var fruit = bodyEl && bodyEl.querySelector('[data-fruit-status]');
-    if (fruit) fruit.textContent = CFG.auto && CFG.berries ? AUTO.fruitNote : '';
-    var warning = bodyEl && bodyEl.querySelector('[data-auto-warning]');
-    if (warning) warning.textContent = CFG.auto && CACHE.rows ? CACHE.rows.warning || '' : '';
-    var history = bodyEl && bodyEl.querySelector('[data-auto-last]');
-    if (history && history.textContent !== AUTO.last) history.textContent = AUTO.last;
-    var note = bodyEl && bodyEl.querySelector('[data-auto-delay]');
-    if (note) {
-      var delay = AUTO.raidDelay;
-      var detail = delay && delay.until > Date.now() && !message.includes(delay.text) ?
-        delay.text + '，稍后重试' : '';
-      if (note.textContent !== detail) note.textContent = detail;
-    }
-  }
-
-  function selectedTarget(plan, now, message) {
-    if (plan.zone) AUTO.raidDelay = null;
-    AUTO.last = '上次选择 ' + RAID_TIME.format(now) + ' · ' + plan.name;
-    AUTO.skip = '';
-    setAutoStatus(message);
-  }
-
-  function skipTarget(plan, now, reason, seconds) {
-    AUTO.blocked.set(plan.id, now + seconds * 1000);
-    AUTO.skip = plan.name + ' · ' + reason;
-    if (plan.zone) AUTO.raidDelay = { text: AUTO.skip, until: AUTO.blocked.get(plan.id) };
-    setAutoStatus(AUTO.skip + '，检查其他目标');
-  }
-
-  function gameClick(node) {
-    if (!clientFor(bundlePath()).auto) return false;
-    if (!node || node.disabled || node.getAttribute('aria-disabled') === 'true') return false;
-    node.click();
-    return true;
-  }
-
-  function classicAdventure() {
-    return document.querySelector('#screen-adventure.active');
-  }
-
-  function leaveAutoMap() {
-    if (!AUTO.openedMap) return;
-    AUTO.openedMap = false;
-    if (document.querySelector('#screen-map.active')) {
-      gameClick(document.querySelector('#tabs [data-screen="adventure"], [data-screen="adventure"]'));
-    }
-  }
-
-  function stopAuto() {
-    TEAM_UI.retry = 0;
-    var save = readSnapshot().save;
-    var same = save && seedOf(save) && CFG.autoOwner === loopKey(save) && canOperate(bundlePath(),save);
-    if (same && hasControl(Date.now())) {
-      recordStones(save,Date.now());
-      summarizeTarget(Date.now());
-      recordEvent('session','停止挂机',Date.now());
-      if (AUTO.forecast) gameClick(document.querySelector('#modal-root.open .fc-modal .dc-x'));
-      leaveAutoMap();
-    }
-    resetTracking('');
-    AUTO.openedMap = false;
-    AUTO.forecast = null;
-    AUTO.farm = null;
-    AUTO.blocked.clear();
-    AUTO.rain.clear();
-    AUTO.retryAt = 0;
-    AUTO.last = AUTO.skip = '';
-    AUTO.raidDelay = null;
-    PACE.last = null;
-    AUTO.fruitNote = '';
-    LOOP.retry = 0;
-    if (LOOP.pending) loopStatus('正在恢复原来的章节循环');
-    setAutoStatus('');
-  }
-
-  // 同站点只允许一个页面操作。优先使用浏览器的排他锁，旧浏览器用带过期时间的占用记录。
-  var LOCK_KEY = 'pcgMegaControlV1';
-  var CONTROL = { token:'', release:null, requesting:false, retry:0, problem:'' };
-  function hasControl(now) {
-    if (CONTROL.release) return true;
-    if (!CONTROL.token) return false;
-    try {
-      var lease = JSON.parse(localStorage.getItem(LOCK_KEY));
-      return lease?.id === CONTROL.token && lease.until > now;
-    } catch (e) { return false; }
-  }
-  function releaseControl() {
-    if (CONTROL.release) CONTROL.release();
-    CONTROL.release = null;
-    if (CONTROL.token && hasControl(Date.now())) {
-      try { localStorage.removeItem(LOCK_KEY); } catch (e) {}
-    }
-    CONTROL.token = '';
-    CONTROL.retry = 0;
-  }
-  function takeControl(now) {
-    if (CONTROL.release) return true;
-    if (CONTROL.requesting || now < CONTROL.retry) return false;
-    CONTROL.problem = '另一个页面正在操作，本页暂停';
-    if (window.navigator?.locks?.request) {
-      CONTROL.requesting = true;
-      CONTROL.problem = '正在确认挂机页面';
-      window.navigator.locks.request(LOCK_KEY,{ifAvailable:true},function (lock) {
-        CONTROL.requesting = false;
-        if (!lock) {
-          CONTROL.problem = '另一个页面正在操作，本页暂停';
-          CONTROL.retry = Date.now() + 4000;
-          return;
-        }
-        if (!CFG.auto && !LOOP.pending) return;
-        return new Promise(function (resolve) { CONTROL.release = resolve; });
-      }).catch(function () {
-        CONTROL.requesting = false;
-        CONTROL.problem = '浏览器未允许页面互斥，挂机暂停';
-        CONTROL.retry = Date.now() + 15000;
-      });
-      return false;
-    }
-    try {
-      var lease = JSON.parse(localStorage.getItem(LOCK_KEY));
-      if (lease?.until > now && lease.id !== CONTROL.token) return false;
-      if (!CONTROL.token) CONTROL.token = window.crypto?.randomUUID?.() || now + '-' + Math.random();
-      if (!lease || lease.id !== CONTROL.token || lease.until < now + 20000) {
-        localStorage.setItem(LOCK_KEY,JSON.stringify({ id:CONTROL.token, until:now + 30000 }));
-      }
-      return hasControl(now);
-    } catch (e) {
-      CONTROL.problem = '页面占用记录不可用，挂机暂停';
-      return false;
-    }
-  }
-
-  // 仅用地图自身的循环开关。按训练家先备份，跨刷新保留，完成恢复后才删除。
-  var LOOP_STORE = 'pcgMegaLoopsV2';
-  var LOOP_REGIONS = { L:'kanto', 'L:johto':'johto', 'L:hoenn':'hoenn', 'L:sinnoh':'sinnoh',
-    'L:unova':'unova', 'L:kalos':'kalos' };
-  var LOOP = { message: '', retry: 0, pending: false };
-  function loopRegion(key) {
-    if (typeof key === 'string') return Object.prototype.hasOwnProperty.call(LOOP_REGIONS,key) ? LOOP_REGIONS[key] : '';
-    return Number.isInteger(key) && key >= 0 && key <= 101 ? regionFor(key) : '';
-  }
-  function validLoops(list) {
-    return Array.isArray(list) && list.every(loopRegion) && (new Set(list)).size === list.length;
-  }
-  function sameLoops(a,b) {
-    return a.length === b.length && a.every(function (v) { return b.includes(v); });
-  }
-  function loopKey(save) { return 'user-' + Math.floor(hash(seedOf(save)) * 9007199254740992); }
-  function savedLoops(save, change) {
-    var backups = JSON.parse(localStorage.getItem(LOOP_STORE) || '{}');
-    if (!backups || typeof backups !== 'object' || Array.isArray(backups)) throw Error('备份格式异常');
-    var key = loopKey(save);
-    if (change !== undefined) {
-      if (change === null) delete backups[key];
-      else backups[key] = change.slice();
-      var raw = JSON.stringify(backups);
-      localStorage.setItem(LOOP_STORE,raw);
-      if (localStorage.getItem(LOOP_STORE) !== raw) throw Error('循环备份未写入');
-    }
-    if (backups[key] !== undefined && !validLoops(backups[key])) throw Error('无法读取循环备份');
-    LOOP.pending = backups[key] !== undefined;
-    return backups[key];
-  }
-
-  function regionMap(reg) {
-    if (classicAdventure()) AUTO.openedMap = gameClick(document.querySelector('#chapter-btn'));
-    var map = document.querySelector('#screen-map.active #map-root');
-    if (!map) return null;
-    var selector = '.rg.open[data-rg="' + reg + '"]';
-    var btn = map.querySelector(selector);
-    if (btn && !btn.classList.contains('active')) gameClick(btn);
-    return map.querySelector(selector + '.active') ? map : null;
-  }
-
-  function loopStatus(message) {
-    LOOP.message = message;
-    showCurrent();
-    var status = bodyEl && bodyEl.querySelector('[data-loop-status]');
-    if (status && status.textContent !== message) status.textContent = message;
-  }
-  function loopError(message,now) {
-    LOOP.retry = now + 15000;
-    loopStatus(message + ' · 稍后重试');
-    if (CFG.auto) setAutoStatus('等待章节循环同步');
-    return false;
-  }
-
-  // desired 为 null 时还原原有循环。多章节分批处理，避免一次刷新过多地图。
-  function syncLoops(save,desired,now) {
-    if (now < LOOP.retry) return false;
-    var restoring = desired === null;
-    try {
-      var original = savedLoops(save);
-      if (restoring && original === undefined) return true;
-      var current = save.adv?.loops;
-      if (!validLoops(current)) return loopError('未读到有效的章节循环设置',now);
-      if (restoring) desired = original;
-      if (!restoring && original === undefined) original = savedLoops(save,current);
-      var remove = current.filter(function (id) { return !desired.includes(id); });
-      var add = desired.filter(function (id) { return !current.includes(id); });
-      var changes = remove.concat(add);
-      for (var id of changes.slice(0,6)) {
-        var map = regionMap(loopRegion(id));
-        var sel = '.pg-loop[data-loop="' + id + '"]';
-        var button = map?.querySelector(sel);
-        var want = desired.includes(id);
-        if (!button || button.getAttribute('aria-checked') !== String(!want)) {
-          return loopError('地图循环开关和存档未同步',now);
-        }
-        if (!gameClick(button) || map.querySelector(sel)?.getAttribute('aria-checked') !== String(want)) {
-          return loopError('游戏没有确认循环切换',now);
-        }
-      }
-      if (changes.length > 6) {
-        loopStatus((restoring ? '恢复' : '调整') + '章节循环中 · 剩余 ' + (changes.length-6) + ' 项');
-        return false;
-      }
-      if (changes.length) {
-        var checked = readSnapshot().save;
-        if (!checked || seedOf(checked) !== seedOf(save) || !validLoops(checked.adv?.loops) ||
-            !sameLoops(checked.adv.loops,desired)) return loopError('等待游戏保存循环设置',now);
-      }
-      if (restoring) {
-        savedLoops(save,null);
-        loopStatus('已恢复原循环 · ' + original.length + ' 项');
-      } else {
-        loopStatus((desired.length ? '仅循环 ' + chapterName(desired[0]) : '团战中暂停章节循环') +
-          ' · 已备份 ' + original.length + ' 项');
-      }
-      return true;
-    } catch (err) {
-      console.warn('[Mega] 循环同步失败',err);
-      return loopError('循环备份或恢复失败，请保留脚本并检查浏览器存储',now);
-    }
-  }
-  function restoreIfNeeded(save,bundle,now) {
-    if (!save || !seedOf(save)) return;
-    try {
-      if (savedLoops(save) === undefined) {
-        if (!teamBackup(save)) { releaseControl(); return; }
-        LOOP.pending = true;
-      }
-    } catch (err) { loopStatus('无法读取原循环备份'); releaseControl(); return; }
-    var adv = save.adv || {};
-    if (!canOperate(bundle,save) || (!classicAdventure() && !document.querySelector('#screen-map.active') && !teamPage(save)) ||
-        adv.pending || adv.tower || adv.event || adv.league || (adv.zone && !adv.zone.mch) ||
-        document.querySelector('#modal-root.open,#evt-pick.open') || now < AUTO.manualUntil) {
-      loopStatus('原循环待恢复 · 请回到冒险或地图页并关闭弹窗');
-      return;
-    }
-    if (!takeControl(now)) { loopStatus('原循环待恢复 · ' + CONTROL.problem); return; }
-    if (syncSpotTeam(save,null,now) && returnFromRaid(save,now) && syncLoops(save,null,now)) {
-      leaveAutoMap();
-      releaseControl();
-    }
-  }
-
-  function autoMap(chapter) {
-    var map = regionMap(regionFor(chapter));
-    if (!map) return null;
-    var rowSelector = '.mp-row[data-ch="' + chapter + '"]';
-    var row = map.querySelector(rowSelector);
-    if (row && !row.classList.contains('sel')) gameClick(row);
-    row = map.querySelector(rowSelector + '.sel');
-    var detail = map.querySelector('.ch-det');
-    return row && detail ? { map: map, row: row, detail: detail } : null;
-  }
-
-  function autoBlocked(plan, now) {
-    return (AUTO.blocked.get(plan.id) || 0) > now;
-  }
-
-  function firstRaid(rows, now) {
-    var active = rows.ch.filter(function (row) {
-      return !row.notice && row.raidOpen && Number.isFinite(Math.min(row.remN, row.remS));
-    }).sort(byRemaining);
-    for (var row of active) {
-      var entry = CHAPTERS.find(function (chapter) { return chapter.key === row.key; });
-      var plan = { id: 'raid:' + row.key, key: row.key, name: row.name, ch: entry.ch, zone: 9000000 + RAID_BOSSES[row.key] };
-      if (!autoBlocked(plan, now)) return plan;
-    }
-    return null;
-  }
-
-  function phaseForFarming(now, scene) {
+  function displayPhase(now, scene) {
     if (scene && scene.phase) return scene.phase;
     var hour = new Date(now).getHours();
     return hour < 8 || hour >= 20 ? 'night' : 'day';
   }
 
-  var FRUIT = {
-    'cheri-berry': '樱子果', 'bluk-berry': '墨莓果', 'nanab-berry': '蕉香果', 'enigma-berry': '谜芝果'
-  };
   var RARITY = ['cheri-berry', 'bluk-berry', 'nanab-berry'];
-  var PACE = { last: null, stats: new Map(), profile: '' };
-
   function regionFor(ch) {
     return REGIONS.find(function (reg) { return ch >= reg[0]; })[1];
   }
@@ -1835,8 +1171,6 @@
     var buff = save.buffs && save.buffs[family];
     return buff && buff.until > now && !(buff.side === 'from' && save.link?.side === 'to') ? buff.key : '';
   }
-
-  // 神奥甜甜蜜树与丰缘丑丑鱼会改变路段遇敌权重。日期按游戏的巴黎时区计算。
   const farmDate = new Intl.DateTimeFormat('en-CA', {
     timeZone:'Europe/Paris', year:'numeric', month:'2-digit', day:'2-digit'
   });
@@ -1919,831 +1253,53 @@
     return sum ? hits / sum : 0;
   }
 
-  // 樱子果会把非普通遇敌过滤掉。不能只看当前这一颗的收益。
-  function wouldBlockNext(save) {
-    return WILDS.some(function (group) {
-      return FARM_ROUTES[group.tag].family.every(function (id) { return FARM_TIERS[id] !== 0; }) &&
-        group.gems.some(function (gem) {
-          return !ownedTbl(save.mega?.g,gem[0]) || !ownedTbl(save.mega?.s,gem[0]);
-        });
-    });
-  }
-
-  function ratePlace(place, family, save, phase, now) {
-    var ch = place.ch, reg = regionFor(ch), night = phase === 'night' ? 1 : 0;
-    var rare = buffAt(save, 'rare', now), dex = buffAt(save, 'dex', now);
-    function expected(rarity, mystery) {
-      return place.areas.reduce(function (total, area) {
-        var pool = encounterPool(area[2 + night],ch,now);
-        return total + area[1] * poolChance(pool, family, reg, save.dex, rarity, mystery);
-      }, 0);
-    }
-    var base = expected(rare, dex), best = base, berry = '';
-    if (CFG.berries && !AUTO.fruitCheck && base > 0) {
-      var options = rare ? [] : RARITY.slice();
-      if (!dex && save.dex) options.push('enigma-berry');
-      for (var key of options) {
-        if (!(save.items?.[key] > 0) || (key === 'cheri-berry' && wouldBlockNext(save))) continue;
-        var estimate = key === 'enigma-berry' ? expected(rare,true) : expected(key,dex);
-        if (estimate > best + 1e-7) { berry = key; best = estimate; }
-      }
-    }
-    return { count: best, berry: berry, rare: rare, dex: dex, steps: FARM_CHAPTERS[ch].steps[night] };
-  }
-
-  // 只采集同一训练家、同一目标、同一增益下的整轮样本。使用游戏记录的章节用时，跳过首个残轮。
-  function observePace(save, phase, now) {
-    var adv = save.adv, last = PACE.last;
-    if (!last) return;
-    var ms = adv.chTime?.[last.ch], n = counter(save.mega?.n, last.tag);
-    if (adv.zone || adv.chapter !== last.ch || last.id !== AUTO.farm || !classicAdventure() ||
-        !Number.isFinite(ms) || !Number.isInteger(adv.runs) || n == null ||
-        last.key !== paceKey(save,last.tag,last.ch,phase,now) || ms < last.ms || n < last.n || adv.runs < last.runs) {
-      PACE.last = null; return;
-    }
-    var laps = adv.runs - last.runs;
-    if (!laps) return;
-    var elapsed = ms - last.ms;
-    if (last.started && elapsed > 0 && laps <= 100) {
-      var stat = PACE.stats.get(last.key) || { laps: 0, ms: 0, hits: 0, steps: last.steps };
-      var scale = Math.min(1, 36 / Math.max(1,stat.laps));
-      stat.laps = stat.laps * scale + laps;
-      stat.ms = stat.ms * scale + elapsed;
-      stat.hits = stat.hits * scale + n - last.n;
-      PACE.stats.set(last.key,stat);
-    }
-    Object.assign(last,{ started: true, ms: ms, runs: adv.runs, n: n });
-  }
-
-  function paceKey(save, tag, ch, phase, now) {
-    return [tag,ch,phase,buffAt(save,'rare',now),buffAt(save,'dex',now),dailyRoute(ch,now) ? 1 : 0].join(':');
-  }
-
-  function startPace(plan, save) {
-    var adv = save.adv;
-    if (PACE.last?.key === plan.key || !Number.isFinite(adv.chTime?.[plan.ch]) || !Number.isInteger(adv.runs)) return;
-    PACE.last = { id: plan.id, key: plan.key, ch: plan.ch, tag: plan.tag, steps: plan.steps,
-      ms: adv.chTime[plan.ch], n: counter(save.mega?.n,plan.tag), runs: adv.runs, started: false };
-  }
-
-  function plansFor(row, save, phase, now) {
-    var group = WILDS.find(function (g) { return g.tag === row.tag; });
-    if ((group.when === 'day' || group.when === 'night') && group.when !== phase) return [];
-    var route = FARM_ROUTES[row.tag], list = [];
-    var elapsed = 0, steps = 0;
-    if (PACE.profile === seedOf(save)) PACE.stats.forEach(function (stat) {
-      elapsed += stat.ms; steps += stat.steps * stat.laps;
-    });
-    var perStep = steps ? elapsed / steps : 1;
-    for (var place of route.places) {
-      var ch = place.ch;
-      if (ch > save.adv.unlocked) continue;
-      var rate = ratePlace(place,route.family,save,phase,now);
-      if (rate.count <= 0) continue;
-      var key = paceKey(save,row.tag,ch,phase,now);
-      var sample = !rate.berry && steps && PACE.stats.get(key);
-      // 8 轮先验防止一次空跑就频繁换图。有效场次 / 章节游戏时间。
-      var score = (rate.count * 8 + (sample?.hits || 0)) / (rate.steps * perStep * 8 + (sample?.ms || 0));
-      list.push({ id: 'wild:' + row.tag + ':' + ch, ch: ch, name: row.name, tag: row.tag, when: group.when,
-        family: route.family, place: place.areas[0][0], alias: place.areas[0][0] === 'Pont Pépite' ? 'Nugget Bridge' : '',
-        areas: place.areas, score: score, steps: rate.steps, key: key, sample: sample, berry: rate.berry,
-        estimate: rate.count, remaining: Math.min(row.remN,row.remS) });
-    }
-    return list.sort(function (a,b) {
-      return b.score - a.score || Number(b.ch === save.adv.chapter) - Number(a.ch === save.adv.chapter) || a.ch - b.ch;
-    });
-  }
-
-  function firstFarm(rows, save, phase, now) {
-    var plans = [];
-    for (var row of rows.wild) {
-      if (row.unconfirmed || !Number.isFinite(Math.min(row.remN,row.remS))) continue;
-      for (var plan of plansFor(row,save,phase,now)) {
-        if (!autoBlocked(plan,now)) plans.push(plan);
-      }
-    }
-    plans.sort(function (a,b) {
-      return a.remaining - b.remaining || b.score - a.score || Number(b.id === AUTO.farm) - Number(a.id === AUTO.farm);
-    });
-    return plans[0] || null;
-  }
-
+  // 只根据现有增益和遭遇表估算，不改变道具、队伍或所在章节。
   function encounterHint(row,save,phase,now) {
-    if (row.unconfirmed) return '该家族的上次掉落未确认，暂不自动刷取';
     if (!Number.isFinite(Math.min(row.remN,row.remS))) return '';
-    var route = FARM_ROUTES[row.tag], plans = plansFor(row,save,phase,now);
-    var available = plans.filter(function (p) { return !autoBlocked(p,now); });
-    var best = available[0];
-    var label = '目标 · ' + route.names;
-    if (!best) return label + '<br>' + (plans.length ? '当前候选暂不可用' : '当前时段或增益下暂无适合章节');
-    var needRain = best.when === 'rain' && !AUTO.rain.has(best.id);
-    var names = best.areas.map(function (area) { return placeLabel(area[0]); }).join(' / ');
-    label += '<br><b>' + (needRain ? '雨天候选' : '推荐') + ' · ' + chapterName(best.ch) + '</b> · ' + names +
-      '<br>预计每轮 ' + best.estimate.toFixed(2) + ' 场有效战斗' + (best.berry ? '（使用' + FRUIT[best.berry] + '后）' : '');
-    if (best.sample) label += '<br>本次实测 · ' + (best.sample.hits / best.sample.laps).toFixed(2) +
-      ' 场/轮 · 每轮游戏用时约 ' + Math.round(best.sample.ms / best.sample.laps / 1000) + ' 秒';
-    if (save.adv.chapter === best.ch && !save.adv.zone) label += '<br>当前正处于推荐章节';
-    if (available.length > 1) label += '<br>备选 · ' + available.slice(1).map(function (p) { return chapterName(p.ch); }).join(' / ');
-    return label;
+    const rule = WILDS.find(r => r.tag === row.tag);
+    const route = FARM_ROUTES[row.tag];
+    if (!route || !rule || !save.adv) return '';
+    const label = '目标 · ' + route.names;
+    const required = ['night','day'].includes(rule.when) ? rule.when : phase;
+    const night = Number(required === 'night');
+    const rare = buffAt(save,'rare',now);
+    const dex = buffAt(save,'dex',now);
+    const choices = [];
+    for (const {ch,areas} of route.places) {
+      if (ch > save.adv.unlocked || !FARM_CHAPTERS[ch]) continue;
+      const count = areas.reduce((n,area) => n+area[1]*poolChance(
+        encounterPool(area[2+night],ch,now),route.family,regionFor(ch),save.dex,rare,dex),0);
+      if (count > 0) choices.push({ch,areas,count,score:count/FARM_CHAPTERS[ch].steps[night]});
+    }
+    choices.sort((a,b)=>b.score-a.score || a.ch-b.ch);
+    const best = choices[0];
+    if (!best) return label + '<br>当前已解锁章节和增益下暂无合适路段';
+    const when = rule.when ? CH_W[rule.when] : '';
+    const locations = best.areas.map(area=>placeLabel(area[0])).join(' / ');
+    return label + '<br><b>' + when + '推荐 · ' + chapterName(best.ch) + '</b> · ' + locations +
+      '<br>满足条件时预计每轮 ' + best.count.toFixed(2) + ' 场有效战斗' +
+      (choices.length > 1 ? '<br>备选 · ' + choices.slice(1).map(x=>chapterName(x.ch)).join(' / ') : '');
   }
 
-  function confirmFruit(save,now) {
-    var check = AUTO.fruitCheck;
-    if (!check) return;
-    if (!save || loopKey(save) !== check.owner) return;
-    var key = check.key, label = FRUIT[key];
-    var effect = buffAt(save,key === 'enigma-berry' ? 'dex' : 'rare',now) === key ||
-      document.querySelector('#buff-stack .buff-pill[data-k="' + key + '"]');
-    if (effect) {
-      var count = save.items?.[key];
-      AUTO.fruitNote = '上次使用 ' + label + ' · ' + RAID_TIME.format(check.at) +
-        (Number.isInteger(count) && count < check.count ? ' · 剩 ' + count + ' 个' : '');
-      recordEvent('fruit','已使用 ' + label + (TRACK.current ? ' · ' + TRACK.current.name : ''),check.at);
-      AUTO.fruitCheck = null;
-    } else {
-      AUTO.fruitNote = now < check.at + 15000 ? '等待确认' + label + '效果' :
-        '未确认' + label + '效果，已暂停用果。请核对后关闭并重新开启用果。';
-    }
-  }
-
-  function considerFruit(plan,save,now) {
-    if (!CFG.berries || AUTO.fruitCheck || !plan.berry || !CFG.auto || !classicAdventure() || AUTO.farm !== plan.id ||
-        save.adv.chapter !== plan.ch || save.adv.zone || now < AUTO.berryRetry) return;
-    var key = plan.berry, family = key === 'enigma-berry' ? ['enigma-berry'] : RARITY;
-    if (family.some(function (id) { return document.querySelector('#buff-stack .buff-pill[data-k="' + id + '"]'); })) return;
-    var button = document.querySelector('#bag-panel .bag-cell.berry[data-k="' + key + '"]');
-    var count = Number(button?.querySelector('.bag-qty')?.textContent.replace(/[^0-9]/g,''));
-    if (!button || !(count > 0) || button.querySelector('.bag-timer') || document.querySelector('#modal-root.open')) return;
-    AUTO.berryRetry = now + 15000;
-    if (!gameClick(button)) return;
-    AUTO.fruitCheck = { owner:loopKey(save), key:key, at:now, count:count };
-    confirmFruit(readSnapshot().save,now);
-    PACE.last = null;
-  }
-
-  /* ---------- 隐藏点临时队伍。存档只读，记录每次换人前后的队伍，以便中断后逆序还原。 ---------- */
-  var TEAM_STORE = 'pcgMegaSpotTeamV1:';
-  var TEAM_UI = { owner:'', originalQuery:'', query:'', until:0, retry:0, retryOwner:'', settle:0, message:'' };
-  function teamPage(save) {
-    return TEAM_UI.owner === loopKey(save) && document.querySelector('#screen-team.active');
-  }
-  function teamBackup(save) {
-    var data = JSON.parse(localStorage.getItem(TEAM_STORE + loopKey(save)) || 'null');
-    if (data && (!SPOT_CHAPTER[data.key] || !Array.isArray(data.path) || data.path.length < 2 ||
-        data.path.length > 3 || !data.path.every(function (team) {
-          return Array.isArray(team) && team.length && team.length <= 6 && new Set(team).size === team.length;
-        }))) throw Error('无法读取原队伍备份');
-    return data;
-  }
-  function teamHas(save,ids,sp) {
-    var species = new Set((save.mons || []).filter(function (m) { return m && ids?.includes(m.uid); }).map(baseSpecies));
-    return sp.team.every(function (pair) { return species.has(pair[0]); });
-  }
-  function spotLineup(save,sp) {
-    var all = (save.mons || []).filter(function (m) { return m && m.uid; });
-    var byId = new Map(all.map(function (m) { return [m.uid,m]; }));
-    var original = save.team;
-    if (!Array.isArray(original) || !original.length || original.length > 6 ||
-        !original.every(function (uid) { return byId.has(uid); })) return {error:'请先设置冒险队伍'};
-    var needed = sp.team.map(function (p) { return p[0]; });
-    var path = [original.slice()], team = original.slice();
-    var mega = function (uid) { var id = +byId.get(uid).id; return id >= 70000 && id < 80000; };
-    var required = function (uid) { return needed.includes(baseSpecies(byId.get(uid))); };
-    // 已在队里的必需成员不换。优先填空位，满队时从队尾换起，避免挤走另一只必需的超级形态。
-    for (var pair of sp.team) {
-      if (team.some(function (uid) { return baseSpecies(byId.get(uid)) === pair[0]; })) continue;
-      var existingMega = team.findIndex(mega);
-      var choices = all.filter(function (m) {
-        return baseSpecies(m) === pair[0] &&
-          !(mega(m.uid) && existingMega >= 0 && required(team[existingMega]));
-      }).sort(function (a,b) {
-        return (existingMega < 0 && sp.team.length === 1 ? 0 : Number(mega(a.uid))-Number(mega(b.uid))) ||
-          (+b.level || 0) - (+a.level || 0) || (+b.rank || 0) - (+a.rank || 0);
-      });
-      if (!choices.length) return {error:'没有可上场的' + pair[1] + '，请检查电脑和超级形态限制'};
-      var add = choices[0].uid;
-      var index = mega(add) && existingMega >= 0 ? existingMega : team.length;
-      if (index >= 6) {
-        index = team.length - 1;
-        while (index >= 0 && required(team[index])) index--;
-      }
-      if (index < 0) return {error:'队伍没有可替换的位置'};
-      team[index] = add;
-      path.push(team.slice());
-    }
-    return {key:sp.key, path:path, slot:save.teamSets?.on};
-  }
-
-  function inputTeamSearch(value) {
-    if (!clientFor(bundlePath()).auto) return false;
-    var input = document.querySelector('#screen-team.active #pc-search');
-    if (!input) return false;
-    input.value = value;
-    input.dispatchEvent(new Event('input',{bubbles:true}));
-    return true;
-  }
-  function closeTeamPage(save) {
-    if (!teamPage(save)) return;
-    var input = document.querySelector('#pc-search');
-    if (TEAM_UI.query && input?.value === TEAM_UI.query) inputTeamSearch(TEAM_UI.originalQuery);
-    TEAM_UI.owner = TEAM_UI.query = '';
-    gameClick(document.querySelector('#tabs [data-screen="adventure"]'));
-    AUTO.openedMap = false;
-  }
-  function teamWait(message) {
-    TEAM_UI.message = message;
-    if (CFG.auto) setAutoStatus(message);
-    else loopStatus(message);
-    return false;
-  }
-  function dragMember(from,to,destination) {
-    if (!clientFor(bundlePath()).auto) return false;
-    if (!from || !to || !window.PointerEvent || document.body.classList.contains('mon-sorting')) return false;
-    var a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
-    if (!a.width || !a.height || !b.width || !b.height) return false;
-    var x = b.left + b.width/2, y = b.top + b.height/2;
-    // 队伍栏刚入场时卡片有位移动画，落点仍在电脑区会被游戏当成调整电脑排序。
-    var bounds = destination.getBoundingClientRect();
-    if (x <= bounds.left || x >= bounds.right || y <= bounds.top || y >= bounds.bottom ||
-        Math.hypot(x-a.left-a.width/2,y-a.top-a.height/2) < 7) return false;
-    function pointer(node,type,cx,cy) {
-      node.dispatchEvent(new PointerEvent(type,{pointerId:41,pointerType:'mouse',isPrimary:true,
-        button:0,buttons:type === 'pointerup' ? 0 : 1,clientX:cx,clientY:cy,bubbles:true,cancelable:true}));
-    }
-    pointer(from,'pointerdown',a.left+a.width/2,a.top+a.height/2);
-    try { pointer(document,'pointermove',x,y); }
-    finally { pointer(document,'pointerup',x,y); }
-    return true;
-  }
-
-  // 只接受本次换人路径内的阵容。用户手动换人后不覆盖新队伍。
-  function syncSpotTeam(save,sp,now) {
-    var owner = loopKey(save), storageKey = TEAM_STORE + owner;
-    var restoring = !sp, data;
-    try {
-      data = teamBackup(save);
-      if (!data && restoring) { closeTeamPage(save); return true; }
-      if (!data) {
-        data = spotLineup(save,sp);
-        if (data.error) return teamWait(data.error);
-        if (data.path.length === 1) return true;
-        var raw = JSON.stringify(data);
-        localStorage.setItem(storageKey,raw);
-        if (localStorage.getItem(storageKey) !== raw) throw Error('备份写入失败');
-      }
-      var goal = restoring ? 0 : data.path.length - 1;
-      var step = data.path.findIndex(function (ids) { return sameTeam(ids,save.team); });
-      if (step < 0 || (data.slot != null && save.teamSets?.on != null && data.slot !== save.teamSets.on)) {
-        closeTeamPage(save);
-        if (restoring) {
-          localStorage.removeItem(storageKey);
-          recordEvent('alert','队伍已被手动更改，保留当前阵容',now);
-          return true;
-        }
-        return teamWait('检测到队伍变化，已暂停自动换人。请停止后重新选择隐藏点');
-      }
-      if (step !== goal && TEAM_UI.retry > now && TEAM_UI.retryOwner === owner) return teamWait(TEAM_UI.message);
-      if (step !== goal && !teamPage(save)) {
-        if (!gameClick(document.querySelector('#tabs [data-screen="team"]')) ||
-            !document.querySelector('#screen-team.active')) return teamWait('无法打开队伍页，请回到冒险页');
-        TEAM_UI.owner = owner;
-        TEAM_UI.originalQuery = document.querySelector('#pc-search')?.value || '';
-        TEAM_UI.query = '';
-        TEAM_UI.settle = 0;
-        TEAM_UI.retry = 0;
-        AUTO.openedMap = false;
-        return teamWait(restoring ? '正在恢复原队伍…' : '正在打开队伍，准备换人…');
-      }
-      while (step !== goal) {
-        var current = readSnapshot().save;
-        if (!current || seedOf(current) !== seedOf(save) || !sameTeam(current.team,data.path[step]) ||
-            !hasControl(Date.now()) || !teamPage(save) || document.querySelector('#modal-root.open,#evt-pick.open')) {
-          return teamWait('等待游戏确认当前队伍');
-        }
-        var next = step + (restoring ? -1 : 1), want = data.path[next];
-        var index = want.findIndex(function (uid,i) { return uid !== current.team[i]; });
-        var slots = document.querySelector('#team-mini.show') || document.querySelector('#team-slots');
-        var grid = document.querySelector('#screen-team.active #pc-grid');
-        if (!grid || !slots) throw Error('队伍页未加载');
-        var from, to;
-        if (index < 0 && want.length < current.team.length) {
-          from = slots.children[current.team.length-1];
-          if (from?.dataset.uid !== current.team[current.team.length-1]) throw Error('队伍顺序未确认');
-          to = grid;
-        } else {
-          var member = current.mons.find(function (m) { return m?.uid === want[index]; });
-          if (!member) throw Error('找不到要上场的宝可梦');
-          from = Array.from(grid.querySelectorAll('.pc-cell[data-uid]')).find(function (el) {
-            return el.dataset.uid === member.uid;
-          });
-          if (!from) {
-            var query = String(member.id);
-            if (TEAM_UI.query !== query && inputTeamSearch(query)) {
-              TEAM_UI.query = query;
-              TEAM_UI.until = now + 6500;
-            }
-            if (TEAM_UI.query === query && now < TEAM_UI.until) return teamWait('正在电脑中查找队员…');
-            throw Error('未找到队员，请清除电脑筛选条件');
-          }
-          if (from.matches('.away,.ug-out,[data-out]')) throw Error('队员正在外派或无法出战');
-          to = slots.children[index];
-          if (!to || (to.dataset.uid || '') !== (current.team[index] || '')) throw Error('队伍栏未同步');
-        }
-        if (!dragMember(from,to,to === grid ? grid : slots)) {
-          if (++TEAM_UI.settle < 4) return teamWait('正在等待队伍栏稳定…');
-          throw Error('队伍位置暂未稳定');
-        }
-        TEAM_UI.settle = 0;
-        var result = readSnapshot().save;
-        if (!result || seedOf(result) !== seedOf(save) || !sameTeam(result.team,want)) throw Error('游戏未确认换人');
-        step = next;
-        if (step !== goal) return teamWait(restoring ? '正在恢复原队伍…' : '正在补齐隐藏点队员…');
-      }
-      closeTeamPage(save);
-      if (restoring) {
-        localStorage.removeItem(storageKey);
-        recordEvent('session','已恢复隐藏点换队前的阵容',now);
-      }
-      TEAM_UI.message = '';
-      return true;
-    } catch (err) {
-      closeTeamPage(save);
-      TEAM_UI.retry = now + 15000;
-      TEAM_UI.retryOwner = owner;
-      return teamWait((restoring ? '原队伍待恢复 · ' : '换队暂停 · ') + err.message);
-    }
-  }
-
-  function familyOnMap(detail, family) {
-    return family.some(function (species) {
-      return Boolean(detail.querySelector('.mp-pk .mp-grid:not(.off) [data-dex="' + species + '"]'));
-    });
-  }
-
-  function awaitRain(plan, detail, now) {
-    if (!gameClick(detail.querySelector('[data-forecast="' + plan.ch + '"]'))) return false;
-    AUTO.forecast = { plan: plan, expires: now + 8000, hour: raidHour(now) };
-    setAutoStatus('正在核对' + placeLabel(plan.place) + '的天气');
-    return true;
-  }
-
-  function checkForecast(now) {
-    var probe = AUTO.forecast;
-    var modal = document.querySelector('#modal-root.open .fc-modal');
-    if (!modal && now < probe.expires) return;
-    if (modal) {
-      var plan = probe.plan;
-      var labels = [plan.place, placeLabel(plan.place), plan.alias];
-      var matched = Array.from(modal.querySelectorAll('.fc-place')).find(function (place) {
-        var title = place.querySelector('.fc-place-h');
-        return title && labels.includes(title.textContent.trim());
-      });
-      var cell = matched?.querySelector('.fc-cell.now');
-      gameClick(modal.querySelector('.dc-x'));
-      if (probe.hour === raidHour(now)) {
-        if (!cell) skipTarget(plan, now, '天气预报未识别到目标路段', 90);
-        else if (cell.classList.contains('wx-' + plan.when)) AUTO.rain.add(plan.id);
-        else skipTarget(plan, now, (plan.spot ? '等待' + CH_W[plan.when] : '目标路段未下雨') +
-          '，下个整点复查', ((probe.hour + 1) * RAID_SLOT_MS - now) / 1000);
-      }
-    } else {
-      skipTarget(probe.plan, now, '天气预报未加载', 90);
-    }
-    AUTO.forecast = null;
-  }
-
-  // 仅追踪这个标签页从界面进入的团战。手动进入的团战不归脚本收尾。
-  var RAID_STORE = 'pcgMegaRaidV1';
-  var enteredRaid = null;
-  function rememberRaid(record) {
-    enteredRaid = record;
-    try {
-      if (record) sessionStorage.setItem(RAID_STORE, JSON.stringify(record));
-      else sessionStorage.removeItem(RAID_STORE);
-    } catch (e) { /* 浏览器禁用会话存储时仍可在本次页面中工作。 */ }
-  }
-  function ownRaid(save) {
-    if (!enteredRaid) {
-      try { enteredRaid = JSON.parse(sessionStorage.getItem(RAID_STORE)); } catch (e) {}
-    }
-    if (!enteredRaid || enteredRaid.owner !== loopKey(save)) return null;
-    var zone = save.adv?.zone;
-    if (!zone || zone.mch !== enteredRaid.key || zone.id !== enteredRaid.zone || zone.back !== enteredRaid.back) {
-      rememberRaid(null);
-    }
-    return enteredRaid;
-  }
-  function chapterDetail(ch) {
-    var map = autoMap(ch);
-    var tab = map?.detail.querySelector('[data-ch-tab="chapter"]:not(.on)');
-    if (tab) {
-      gameClick(tab);
-      map.detail = map.map.querySelector('.ch-det');
-    }
-    return map;
-  }
-  function returnFromRaid(save,now) {
-    var raid = ownRaid(save);
-    if (!raid) return true;
-    if (now < LOOP.retry) return false;
-    var ch = raid.back;
-    if (!Number.isInteger(ch) || ch < 0 || ch > 101 || ch > save.adv.unlocked) {
-      return loopError('无法确认团战前的章节，请手动回主线',now);
-    }
-    var map = chapterDetail(ch);
-    var go = map?.detail?.querySelector('.mp-go[data-go="' + ch + '"]');
-    if (gameClick(go) && classicAdventure()) {
-      AUTO.openedMap = false;
-      var current = readSnapshot().save;
-      if (current && seedOf(current) === seedOf(save) && !current.adv?.zone && current.adv?.chapter === ch) {
-        rememberRaid(null);
-        return true;
-      }
-    }
-    return loopError('游戏尚未确认返回团战前的章节',now);
-  }
-
-  // 游戏为每个首领保存独立队伍；只点该首领的组队入口和游戏本身的“一键优化”。
-  function sameTeam(ids,other) {
-    return Array.isArray(ids) && ids.length > 0 && Array.isArray(other) &&
-      ids.length === other.length && ids.every(function (id,i) { return String(id) === String(other[i]); });
-  }
-  function optimizeRaidTeam(map,plan,save) {
-    if (!CFG.optimizeRaid || !map || document.querySelector('#evt-pick.open,#modal-root.open')) return null;
-    var edit = map.map.querySelector('.ch-det [data-lz-team="' + plan.zone + '"]:not([data-lz-tier])');
-    if (!gameClick(edit)) return null;
-    var picker = document.querySelector('#evt-pick.open');
-    if (!picker) return null;
-    try {
-      var opt = picker.querySelector('#evt-opt');
-      if (!gameClick(opt)) return null;
-      var slots = Array.from(picker.querySelectorAll('#evt-team .slot.filled[data-uid]'),
-        function (node) { return node.dataset.uid; });
-      var confirmed = readSnapshot().save;
-      if (!confirmed || seedOf(confirmed) !== seedOf(save)) return null;
-      return sameTeam(slots,confirmed.eventTeams?.['zone:' + plan.zone]) ? slots : null;
-    } finally {
-      if (picker.classList.contains('open')) gameClick(picker.querySelector('[data-evt-close]'));
-    }
-  }
-
-  function startAutoRaid(plan, save, now) {
-    var map = autoMap(plan.ch);
-    if (map && map.row.classList.contains('mr-here')) {
-      var tab = map.detail.querySelector('[data-ch-tab="raid"]:not(.on)');
-      if (tab) gameClick(tab);
-      var go = map.map.querySelector('.mr-act .mp-go[data-zone="' + plan.zone + '"]');
-      if (go && !go.disabled) {
-        if (!syncLoops(save,[],now)) return;
-        if (save.adv.loops.length) {
-          map = autoMap(plan.ch);
-          var raidTab = map?.detail.querySelector('[data-ch-tab="raid"]:not(.on)');
-          if (raidTab) gameClick(raidTab);
-          go = map?.map.querySelector('.mr-act .mp-go[data-zone="' + plan.zone + '"]');
-        }
-        if (go && !go.disabled && CFG.optimizeRaid) {
-          var chosen = optimizeRaidTeam(map,plan,save);
-          if (document.querySelector('#evt-pick.open,#modal-root.open')) {
-            setAutoStatus('请先关闭队伍窗口');
-            return;
-          }
-          var latest = readSnapshot().save;
-          if (!latest || seedOf(latest) !== seedOf(save) || !hasControl(Date.now())) return;
-          // 组队后地图可能重新渲染，必须重新定位本次首领的挑战按钮。
-          go = map.map.querySelector('.mr-act .mp-go[data-zone="' + plan.zone + '"]');
-        }
-      }
-      if (gameClick(go) && classicAdventure()) {
-        AUTO.openedMap = false;
-        var updated = readSnapshot().save;
-        var zone = updated?.adv?.zone;
-        if (!updated || seedOf(updated) !== seedOf(save) || zone?.mch !== plan.key || zone.id !== plan.zone) {
-          skipTarget(plan, now, '游戏尚未确认进入团战', 15);
-          return;
-        }
-        var teamState = !CFG.optimizeRaid ? 'original' : sameTeam(chosen,updated.road) ? 'ok' : 'fallback';
-        rememberRaid({ owner:loopKey(save), key:zone.mch, zone:zone.id, back:zone.back, teamState:teamState });
-        trackTarget(plan,updated,now);
-        TRACK.current.teamState = teamState;
-        if (teamState === 'ok') recordEvent('target','一键优化已生效 · ' + chosen.length + ' 只上场 · ' + plan.name,now);
-        if (teamState === 'fallback') recordEvent('alert','未确认一键优化，按游戏当前队伍挑战 · ' + plan.name,now);
-        AUTO.farm = null;
-        AUTO.retryAt = now + 6000;
-        AUTO.blocked.set(plan.id, now + 15 * 1000);
-        selectedTarget(plan, now, '已选择章节团战 · ' + plan.name);
-        return;
-      }
-    }
-    var roaming = map && map.row.classList.contains('rm-here') && !map.row.classList.contains('mr-here');
-    skipTarget(plan, now, roaming ? '游走宝可梦占用团战入口' : map ? '地图未开放挑战' : '未找到对应章节', 50);
-  }
-
-  function farmStatus(plan) {
-    return '野外自动刷取 · ' + plan.name + ' · 还差 ' + plan.remaining + ' 场有效战斗 · ' + chapterName(plan.ch); 
-  }
-
-  function farmMap(plan) {
-    var map = chapterDetail(plan.ch);
-    return map && map.detail && familyOnMap(map.detail,plan.family) ? map : null;
-  }
-
-  function startAutoFarm(plan, save, scene, now) {
-    var adv = save.adv;
-    if (plan.when === 'rain') {
-      var route = activeRoute(adv);
-      if (adv.chapter === plan.ch && route.name === plan.place && unmetCondition('rain', route, scene)) {
-        AUTO.rain.delete(plan.id);
-      }
-    }
-    var ready = plan.when !== 'rain' || AUTO.rain.has(plan.id);
-    if (ready && AUTO.farm === plan.id && adv.chapter === plan.ch && !adv.zone && classicAdventure() &&
-        validLoops(adv.loops) && sameLoops(adv.loops,[plan.ch])) {
-      startPace(plan,save);
-      trackTarget(plan,save,now);
-      considerFruit(plan,save,now);
-      setAutoStatus(farmStatus(plan));
-      return;
-    }
-    var map = farmMap(plan);
-    if (!map) { skipTarget(plan,now,'地图未显示可遇到的目标',90); return; }
-    if (!ready) {
-      if (!awaitRain(plan,map.detail,now)) skipTarget(plan,now,'未找到天气预报',90);
-      return;
-    }
-    var sel = '.mp-go[data-go="' + plan.ch + '"]:not([disabled])';
-    if (!map.detail.querySelector(sel)) { skipTarget(plan,now,'无法进入章节',90); return; }
-    if (!syncLoops(save,[plan.ch],now)) return;
-    map = farmMap(plan);
-    if (gameClick(map?.detail.querySelector(sel)) && classicAdventure()) {
-      AUTO.openedMap = false;
-      var current = readSnapshot().save;
-      if (!current || seedOf(current) !== seedOf(save) || current.adv?.zone || current.adv?.chapter !== plan.ch) {
-        skipTarget(plan,now,'游戏尚未确认进入章节',15);
-        return;
-      }
-      rememberRaid(null);
-      trackTarget(plan,current,now);
-      AUTO.farm = plan.id;
-      AUTO.retryAt = now + 4000;
-      selectedTarget(plan,now,farmStatus(plan));
-      return;
-    }
-    skipTarget(plan,now,'未能切换到目标章节',90);
-  }
-
-  function spotPlan(sp,row) {
-    var plan = {spot:true, id:'spot:' + sp.key, key:sp.key, name:sp.name,
-      ch:SPOT_CHAPTER[sp.key], place:sp.at.split(':')[1], when:sp.when, pending:row.pending,
-      required:row.team };
-    if (sp.key === 'medichamite') plan.alias = 'Mt. Pyre Summit';
-    return plan;
-  }
-  function waitSpot(save,now,reason) {
-    if (!syncSpotTeam(save,null,now)) return;
-    if (!syncLoops(save,null,now)) return;
-    leaveAutoMap();
-    setAutoStatus(reason);
-  }
-  function startSpot(sp,row,save,now) {
-    var plan = spotPlan(sp,row);
-    var pending = row.pending != null;
-    var saved;
-    try { saved = teamBackup(save); }
-    catch (e) { setAutoStatus('暂时无法读取原队伍备份，已暂停换人'); return; }
-    if (saved && saved.key !== sp.key) {
-      if (syncSpotTeam(save,null,now)) setAutoStatus('已恢复队伍，正在换目标');
-      return;
-    }
-    if (!row.spotReady || row.notice || plan.ch > save.adv.unlocked) {
-      waitSpot(save,now,row.notice || '当前无法确认隐藏点条件');
-      return;
-    }
-    if (!pending && sp.when === 'night' && phaseForFarming(now,null) !== 'night') {
-      waitSpot(save,now,'诅咒娃娃需要夜晚，入夜后继续');
-      return;
-    }
-    if (autoBlocked(plan,now)) { waitSpot(save,now,AUTO.skip || '等待隐藏点条件'); return; }
-    if (save.adv.zone) {
-      if (ownRaid(save)) returnFromRaid(save,now);
-      else setAutoStatus('请先退出手动进入的团战，再刷隐藏点');
-      return;
-    }
-    if (!pending && !saved) {
-      var option = spotLineup(save,sp);
-      if (option.error) { waitSpot(save,now,option.error); return; }
-    }
-    if (!pending && (sp.when === 'fog' || sp.when === 'sun') && !AUTO.rain.has(plan.id)) {
-      closeTeamPage(save);
-      var probe = chapterDetail(plan.ch);
-      if (!probe?.detail || !awaitRain(plan,probe.detail,now)) skipTarget(plan,now,'无法核对天气',90);
-      return;
-    }
-    if (!syncLoops(save,[plan.ch],now)) return;
-    if ((!pending || saved) && !syncSpotTeam(save,sp,now)) return;
-    var live = readSnapshot().save;
-    if (!live || seedOf(live) !== seedOf(save) || (!pending && !teamHas(live,live.team,sp))) {
-      setAutoStatus('等待确认隐藏点队伍'); return;
-    }
-    if (live.adv.chapter !== plan.ch || !classicAdventure()) {
-      var map = chapterDetail(plan.ch);
-      var button = map?.detail?.querySelector('.mp-go[data-go="' + plan.ch + '"]');
-      if (!gameClick(button) || !classicAdventure()) { skipTarget(plan,now,'未找到可进入的章节',60); return; }
-      AUTO.openedMap = false;
-      live = readSnapshot().save;
-      if (!live || seedOf(live) !== seedOf(save) || live.adv?.zone || live.adv?.chapter !== plan.ch) {
-        skipTarget(plan,now,'章节切换未确认',30); return;
-      }
-    }
-    if (!pending && !teamHas(live,live.road?.length ? live.road : live.team,sp)) {
-      setAutoStatus('已换队，等宝可梦中心让新队员上场 · ' + row.team); return;
-    }
-    trackTarget(plan,live,now);
-    if (AUTO.farm !== plan.id) {
-      AUTO.farm = plan.id;
-      selectedTarget(plan,now,'已选择隐藏点 · ' + sp.name);
-    }
-    var gap = battlesToSpot(live,sp);
-    setAutoStatus((pending ? '已生成，等待沿途拾取' : '出战队伍已确认 · ' + row.team) +
-      ' · ' + chapterName(plan.ch) + (gap && !pending ? ' · 再经历 ' + gap + ' 场战斗后可重新判定' : ''));
-  }
-
-  function finishSpot(save,now) {
-    if (!syncSpotTeam(save,null,now)) return;
-    if (!syncLoops(save,null,now)) return;
-    leaveAutoMap();
-    var only = CFG.spotOnly;
-    CFG.spotKey = '';
-    CFG.spotOnly = false;
-    AUTO.farm = null;
-    summarizeTarget(now);
-    if (only) {
-      applyConfig({auto:false});
-      releaseControl();
-    }
-    saveCfg(true);
-    setAutoStatus(only ? '隐藏点已集齐，已恢复队伍和循环' : '隐藏点已集齐，继续原挂机');
-    render(true);
-    fab();
-  }
-
-  function runAuto(snapshot, bundle, scene, hour, now) {
-    if (!CFG.auto || now < AUTO.retryAt || !canOperate(bundle,snapshot.save)) return;
-    var save = snapshot.save;
-    var profile = seedOf(save);
-    if (AUTO.profile !== profile || AUTO.schedule !== hour) {
-      if (AUTO.profile !== profile) {
-        if (AUTO.fruitCheck && AUTO.fruitCheck.owner !== loopKey(save)) AUTO.fruitCheck = null;
-        AUTO.forecast = null;
-        AUTO.last = AUTO.fruitNote = '';
-        LOOP.retry = AUTO.berryRetry = 0;
-        loopStatus('');
-        PACE.stats.clear();
-        PACE.profile = profile;
-        PACE.last = null;
-      }
-      PACE.last = null;
-      AUTO.skip = '';
-      AUTO.raidDelay = null;
-      AUTO.farm = null;
-      AUTO.blocked.clear();
-      AUTO.rain.clear();
-      AUTO.profile = profile;
-      AUTO.schedule = hour;
-    }
-    confirmFruit(save,now);
-    if (AUTO.forecast) { checkForecast(now); return; }
-    var onMap = document.querySelector('#screen-map.active #map-root');
-    if (!classicAdventure() && !onMap && !teamPage(save)) {
-      PACE.last = null;
-      setAutoStatus('暂停中 · 回到冒险或章节地图后继续');
-      return;
-    }
-    var adv = save.adv || {};
-    if (!clearedKalos(adv)) { setAutoStatus('通关卡洛斯联盟后可自动刷取'); return; }
-    if (adv.event || adv.tower || adv.league || (adv.zone && !adv.zone.mch)) {
-      PACE.last = null;
-      setAutoStatus('当前在其他玩法，回到主线冒险后继续');
-      return;
-    }
-    var modal = document.querySelector('#modal-root.open,#evt-pick.open');
-    if (modal || adv.pending || now < AUTO.manualUntil) {
-      PACE.last = null;
-      setAutoStatus(modal ? '暂停中 · 请先处理游戏弹窗' : adv.pending ? '暂停中 · 请先完成冒险中的选择' :
-        '手动操作后暂停 · ' + Math.ceil((AUTO.manualUntil - now) / 1000) + ' 秒后继续');
-      return;
-    }
-    if (!(Array.isArray(save.team) && save.team.length) && !(Array.isArray(save.road) && save.road.length)) {
-      setAutoStatus('请先在游戏内设置冒险队伍');
-      return;
-    }
-    var rows = CACHE.rows;
-    var selected = SPOTS.find(function (sp) { return sp.key === CFG.spotKey; });
-    var spot = selected && rows.spot.find(function (r) { return r.key === selected.key; });
-    var raid = CFG.spotOnly ? null : firstRaid(rows, now);
-    if (spot && spot.ownN && spot.ownS) {
-      finishSpot(save,now); return;
-    }
-    if (!spot || raid || adv.zone) {
-      if (!syncSpotTeam(save,null,now)) return;
-    }
-    var currentRaid = adv.zone && rows.ch.find(function (row) { return row.key === adv.zone.mch; });
-    if (currentRaid && !currentRaid.notice && currentRaid.raidOpen && Number.isFinite(Math.min(currentRaid.remN, currentRaid.remS))) {
-      PACE.last = null;
-      if (!syncLoops(save,[],now)) return;
-      leaveAutoMap();
-      trackTarget({zone:true,key:currentRaid.key,name:currentRaid.name},save,now);
-      TRACK.current.teamState = ownRaid(save)?.teamState || 'original';
-      setAutoStatus('正在挑战章节团战 · ' + currentRaid.name);
-      return;
-    }
-    if (raid) { PACE.last = null; startAutoRaid(raid,save,now); return; }
-    if (spot) {
-      PACE.last = null;
-      startSpot(selected,spot,save,now);
-      return;
-    }
-    var phase = phaseForFarming(now,scene);
-    observePace(save,phase,now);
-    var farm = firstFarm(rows,save,phase,now);
-    if (farm) { startAutoFarm(farm,save,scene,now); return; }
-    PACE.last = AUTO.farm = null;
-    if (!returnFromRaid(save,now) || !syncLoops(save,null,now)) return;
-    summarizeTarget(now);
-    leaveAutoMap();
-    setAutoStatus(AUTO.skip ? '暂时跳过 · ' + AUTO.skip :
-      buffAt(save,'rare',now) === 'cheri-berry' && wouldBlockNext(save) ?
-        '樱子果限制遇敌，非普通目标可能需要等待效果结束' : '等待团战开放或符合条件的野外目标');
-  }
-
-
-  const CFG = {
-    auto:false, autoOwner:'', spotKey:'', spotOnly:false, optimizeRaid:true, berries:true,
-    fold:{ch:false, spot:true, done:true, wild:true, other:true},
-    hud:false, folded:false, pinned:true, w:372, h:0, x:12, y:64
-  };
-  function applyConfig(saved,loading) {
-    for (var k in saved) {
-      if (k !== 'fold' && k !== 'auto' && k !== 'autoOwner' && Object.prototype.hasOwnProperty.call(CFG, k)) CFG[k] = saved[k];
-    }
-    if (typeof saved.auto === 'boolean' && saved.auto !== CFG.auto) {
-      if (saved.auto) {
-        var save = loading ? null : readSnapshot().save;
-        var owner = loading ? saved.autoOwner : (save && seedOf(save) && loopKey(save));
-        if (owner && /^user-\d+$/.test(owner)) {
-          CFG.autoOwner = owner;
-          CFG.auto = true;
-          setAutoStatus('');
-        } else {
-          setAutoStatus(loading ? '旧版挂机未绑定训练家，请确认当前账号后重新开启' : '请等训练家存档载入后再开启');
-        }
-      } else {
-        CFG.auto = false;
-        stopAuto();
-        CFG.spotKey = '';
-        CFG.spotOnly = false;
-        CFG.autoOwner = '';
-        checkRestore = true;
-      }
-    }
-    if (saved.fold) {
-      Object.keys(CFG.fold).forEach(function (key) {
-        if (typeof saved.fold[key] === 'boolean') CFG.fold[key] = saved.fold[key];
-      });
-    }
-  }
-
-  function readCfg() {
-    try {
-      const pref = typeof GM_getValue === "function" && GM_getValue(CFG_KEY);
-      const decoded = JSON.parse(pref || window.localStorage.getItem(CFG_KEY) || 'null');
-      if (decoded && !Array.isArray(decoded) && typeof decoded === "object") return decoded;
-    } catch { /* 设置不可读时，挂机保持暂停。 */ }
-    return null;
-  }
+  // 仅持久化本面板的显示偏好。首次升级从旧配置中提取布局。
+  const CFG = {hud:false,folded:false,x:12,y:64,w:372,h:0,
+    fold:{ch:false,wild:true,spot:true,other:true,done:true}};
   function loadCfg() {
-    applyConfig(readCfg() || {},true);
-  }
-  function saveCfg(updateAuto = false) {
-    const next = {...CFG};
-    const latest = updateAuto ? null : readCfg();
-    if (latest) {
-      next.autoOwner = latest.autoOwner || '';
-      next.auto = Boolean(next.autoOwner && latest.auto);
-      next.spotOnly = Boolean(latest.spotOnly);
-      next.spotKey = latest.spotKey || '';
-    }
-    try {
-      const text = JSON.stringify(next);
-      if (typeof GM_setValue !== 'function') window.localStorage.setItem(CFG_KEY,text);
-      else GM_setValue(CFG_KEY,text);
-    } catch {
-      setAutoStatus('设置保存失败，请检查浏览器存储空间');
+    if (typeof GM_getValue !== 'function') return;
+    const obj = JSON.parse(GM_getValue(CFG_KEY) || GM_getValue('pcgMegaCfgV1') || '{}');
+    for (const k of ['x','y','w','h']) if (Number.isFinite(obj?.[k])) CFG[k]=obj[k];
+    for (const k of Object.keys(CFG.fold)) {
+      if (typeof obj?.fold?.[k] === 'boolean') CFG.fold[k]=obj.fold[k];
     }
   }
-
+  function saveCfg() {
+    if (typeof GM_setValue !== 'function') return;
+    const {x,y,w,h,fold}=CFG;
+    try { GM_setValue(CFG_KEY,JSON.stringify({x,y,w,h,fold})); }
+    catch { /* 此次浏览仍可继续使用。 */ }
+  }
+  const VIEW = {page:'home',item:'',allRaids:false,html:''};
   let host, sr, bodyEl;
-
-  var VIEW = { page:'home', item:'', extra:false, allRaids:false, html:'', offsets:{} };
   function mobilePanel() {
     return window.innerWidth <= 620 || window.innerHeight <= 480;
   }
@@ -2767,25 +1323,14 @@
     shell.classList.toggle('mobile',small);
     shell.style.height = CFG.folded ? 'auto' : small ? 'var(--available)' :
       CFG.h ? Math.max(245,CFG.h|0)+'px' : 'auto';
-    for (const element of shell.querySelectorAll('.nav,.rz,.body')) element.hidden = !!CFG.folded;
+    for (const element of shell.querySelectorAll('.rz,.nav')) element.hidden = !!CFG.folded;
+    bodyEl.hidden = CFG.folded || VIEW.page !== 'home';
+    for (const tab of shell.querySelectorAll('.nav button')) tab.setAttribute('aria-pressed', String(tab.dataset.act===VIEW.page));
     const ep = shell.querySelector('.ep');
     if (ep) ep.hidden = CFG.folded || VIEW.page !== 'elite';
     const minimize = shell.querySelector('[data-act=min]');
     minimize.textContent = CFG.folded ? '展开' : '收起';
     minimize.setAttribute('aria-expanded',String(!CFG.folded));
-  }
-
-  function showPage() {
-    if (!bodyEl) return;
-    JOURNAL.open = VIEW.page === 'history';
-    Elite.sync();
-    for (var view of bodyEl.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== VIEW.page;
-    for (var tab of sr.querySelectorAll('.nav button')) {
-      var current = tab.dataset.act === VIEW.page;
-      tab.setAttribute('aria-pressed',String(current));
-      if (tab.dataset.act === 'history') tab.setAttribute('aria-expanded',String(current));
-    }
-    showJournal();
   }
 
   // 统一处理窗口移动与尺寸调整，捕获期间只响应发起操作的指针。
@@ -2829,45 +1374,29 @@
           color:#fcfbff;background:#171524;border:1px solid #625681;border-radius:20px;
           overflow:hidden;box-shadow:0 14px 44px #07041280;font:16px/1.5 system-ui,"Microsoft YaHei",sans-serif;
           -webkit-text-size-adjust:100%;overflow-wrap:anywhere;isolation:isolate}
-        [hidden],.rows.hide,.mmeta:empty,[data-track-alert]:empty,[data-efficiency]:empty{display:none!important}
+        [hidden],.rows.hide,.mmeta:empty{display:none!important}
         button{color:inherit;background:none;font:inherit;font-weight:600;border:0;border-radius:11px;
           min-height:46px;min-width:44px;padding:7px 10px;cursor:pointer;touch-action:manipulation;text-align:center}
         button:focus-visible{outline:3px solid #f5d283;outline-offset:-3px}
         button:active{background:#433965}button:disabled{opacity:.45;cursor:default}
-        .hd,.nav{display:flex;align-items:center;flex:none;gap:4px;padding:5px 10px;background:#242039}
+        .hd{display:flex;align-items:center;flex:none;gap:4px;padding:5px 10px;background:#242039}
         .hd{cursor:move;user-select:none;touch-action:none}
         .hd b{margin-right:auto;font-size:1.12em;color:#fff}
         .hd button{font-size:var(--small);padding:5px 9px;color:#eeeaff;background:#383052}
-        .nav{padding-top:0;padding-bottom:8px;border-bottom:1px solid var(--border)}
+        .nav{display:flex;flex:none;gap:4px;padding:4px 10px 8px;background:#242039;border-bottom:1px solid var(--border)}
         .nav button{flex:1;padding:6px 3px;color:var(--muted)}
         .nav button[aria-pressed=true]{background:#d5c7ff;color:#231941}
-        .nav button[data-alert]::after{content:" !";color:#ff946c}
         .body{overflow:auto;overscroll-behavior:contain;padding:12px;flex:1;min-height:0;scrollbar-width:thin;
           scrollbar-color:#776b9b transparent;-webkit-overflow-scrolling:touch}
-        .mauto,.setting,.sec{background:#232036;border:1px solid var(--border);border-radius:15px;margin-bottom:12px}
-        .mauto,.setting{padding:13px}
-        .mauto{background:linear-gradient(135deg,#2d2846,#222035);border-color:#514669}
-        .main-action{width:100%;background:var(--accent);color:#112c27;font-weight:750;font-size:1.09em;min-height:50px}
-        .main-action[aria-pressed=true]{background:#4a2a40;color:#ffcec0;border:1px solid #c47c7f}
-        .main-action:active{filter:brightness(.86)}
-        .meta,.mmeta,.mmaps,.fine,.log-entry time{color:var(--muted);font-size:var(--small)}
-        .fine{margin:9px 0 0;text-align:center}
-        [data-current] b{font-size:1.22em;display:block;margin:3px 0}
-        .running{color:var(--accent);font-weight:700}
-        [data-current]:not([hidden]){margin-bottom:10px}
+        .sec{background:#232036;border:1px solid var(--border);border-radius:15px;margin-bottom:12px}
+        .mmeta,.mmaps,.foot{color:var(--muted);font-size:var(--small)}
+        .foot{padding:0 4px 9px;text-align:center}
+        .hd em{font-size:12px;font-weight:600;font-style:normal;color:var(--accent);margin-left:6px}
+        .rowdetail>div+div{margin-top:6px}
+        .warn{border-radius:10px;background:#4b2730;color:#ffdebb;border:1px solid #ad6754;margin:0 0 10px;padding:9px}
         [data-act=all-raids]{color:#ddd0ff;background:#2d2844;width:100%;border-radius:0}
-        .numbers{display:flex;flex-wrap:wrap;gap:5px 14px;margin:9px 0;color:var(--accent);font-weight:700}
-        .numbers span:first-child{color:#fff;font-size:1.08em}
-        .numbers span{align-self:center}
-        [data-track-alert]:not(:empty),.warn,.log-error{border-radius:10px;background:#4b2730;
-          color:#ffdebb;border:1px solid #ad6754;margin:0 0 10px;padding:9px}
-        .morebtn{display:flex;width:100%;justify-content:space-between;align-items:center;color:#dfd5ff;
-          font-size:var(--small);padding:6px 2px}
-        .extra{padding:0 0 10px;white-space:pre-line}
-        .extra>div+div,.rowdetail>div+div,.setting>div+div{margin-top:6px}
-        [data-efficiency]{color:var(--accent);font-variant-numeric:tabular-nums}
         .sec{overflow:hidden}
-        .foldh,.stone,.pair,.log-tools{display:flex;gap:8px;align-items:center;justify-content:space-between}
+        .foldh,.stone{display:flex;gap:8px;align-items:center;justify-content:space-between}
         .foldh,.stone{width:100%;min-height:54px;text-align:left;padding:11px 13px;border-radius:0}
         .foldh{background:#2d2844}.foldh b{flex:1}
         .fst,.farr{color:#d4c8fa;font-size:var(--small)}
@@ -2881,20 +1410,10 @@
         .live .stone small strong,.soon{color:#ffdb92}
         .rowdetail{padding:0 13px 14px}
         .mvals span{display:block}
-        .setting b{font-size:1.08em}
-        .setting button,.log-tools button{background:#3d365a}
-        .setting button[aria-pressed=true],.log-tools button[aria-pressed=true]{background:#b3f6de;color:#173931}
-        .log-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;margin-bottom:8px}
-        .log-tools button{font-size:var(--small);padding:5px 2px}
-        .log-entry{display:grid;gap:3px;border-bottom:1px solid var(--border);padding:10px 3px}
-        .log-entry time{font-variant-numeric:tabular-nums}
-        .log-entry:last-of-type{border:0}.log-stone{color:var(--accent)}.log-alert{color:#ffbc98}.log-fruit{color:#ffe39e}
-        [data-journal] .mmeta{padding-top:10px}
         .rz{position:absolute;right:3px;bottom:3px;width:20px;height:20px;cursor:nwse-resize;touch-action:none;
           background:linear-gradient(135deg,transparent 49%,#9180ad 50% 57%,transparent 58% 68%,#9180ad 69% 75%,transparent 76%)}
         .mobile .hd{cursor:default;touch-action:auto}.mobile .rz{display:none}
-        @media(max-width:350px){.hd,.nav{padding-left:5px;padding-right:5px}.hd button{padding:4px 6px}
-          .hd b{font-size:1em}.body{padding:8px}.mauto,.setting{padding:10px}.nav button{font-size:.94em}}
+        @media(max-width:350px){.hd{padding-inline:5px}.hd button{padding:4px 6px}.hd b{font-size:1em}.body{padding:8px}}
         @media(prefers-reduced-motion:no-preference) {button{transition:background .12s,color .12s}}
       `;
 
@@ -2908,15 +1427,17 @@
     shell.classList.add('pnl');
     shell.style.position = 'relative';
     shell.setAttribute('aria-label','进化石');
-    const tabs = [['home','进度'],['elite','精英培养'],['history','挂机记录'],['settings','设置']];
     shell.innerHTML = `
       <header data-act="drag" class="hd">
-        <b>进化石</b>
+        <b>进化石<em>只读</em></b>
+        <button type="button" data-act="refresh">刷新</button>
         <button data-act="min" type="button">收起</button>
-        <button data-act="close" type="button" title="隐藏面板，挂机仍会继续">隐藏</button>
+        <button data-act="close" type="button" title="隐藏面板">隐藏</button>
       </header>
-      <nav class="nav" aria-label="进化石菜单">${tabs.map(([page,title]) =>
-        `<button data-act="${page}" type="button">${title}</button>`).join('')}</nav>
+      <nav class="nav" aria-label="进化石菜单">
+        <button type="button" data-act="home">进度</button>
+        <button type="button" data-act="elite">精英培养</button>
+      </nav>
       <div class="body"></div>
       <section class="ep" hidden aria-label="精英培养"></section>
       <div data-act="rz" class="rz" aria-hidden="true"></div>`;
@@ -2941,88 +1462,25 @@
       return;
     }
     if (!act) return;
-    if (['home','elite','history','settings'].includes(act)) {
-      VIEW.offsets[VIEW.page] = bodyEl.scrollTop;
-      VIEW.page = act;
-      if (act === 'history') loadJournal(JOURNAL.owner,true);
-      showPage();
-      bodyEl.scrollTop = VIEW.offsets[act] || 0;
-      return;
-    }
     if (act === 'all-raids') {
       VIEW.allRaids = !VIEW.allRaids;
       render();
       if (!VIEW.allRaids) sr.querySelector('[data-fold=ch]')?.scrollIntoView?.({block:'nearest'});
       return;
     }
-    if (act === 'spot') {
-      var target = t.dataset.spot;
-      var live = readSnapshot().save;
-      if (!live || !seedOf(live) || !canOperate(bundlePath(),live) || !clearedKalos(live.adv || {}) ||
-          !SPOTS.some(function (sp) { return sp.key === target; })) return;
-      if (CFG.auto && CFG.autoOwner !== loopKey(live)) {
-        setAutoStatus('请先关闭原账号的挂机，再为当前训练家选队');
-        bodyEl.scrollTop = 0;
-        return;
-      }
-      if (CFG.auto && CFG.spotKey === target) {
-        if (CFG.spotOnly) applyConfig({auto:false});
-        else CFG.spotKey = '';
-      } else {
-        if (!CFG.auto) {
-          applyConfig({auto:true});
-          if (!CFG.auto) return;
-          CFG.spotOnly = true;
-        }
-        CFG.spotKey = target;
-      }
-      AUTO.retryAt = 0;
-      TEAM_UI.retry = 0;
-      AUTO.farm = null;
-      saveCfg(true); render(true); fab(); tick(); bodyEl.scrollTop = 0;
-      return;
-    }
-    if (act === 'detail' || act === 'more') {
-      var open = t.getAttribute('aria-expanded') !== 'true';
-      if (act === 'detail') VIEW.item = open ? t.dataset.stone : '';
-      else VIEW.extra = open;
-      var offset = t.getBoundingClientRect().top;
+    if (act === 'detail') {
+      VIEW.item = VIEW.item === t.dataset.stone ? '' : t.dataset.stone;
+      const top = t.getBoundingClientRect().top;
       render();
-      var ref = act === 'detail' ? '[data-stone="' + t.dataset.stone + '"]' : '[data-act=more]';
-      var updated = sr.querySelector(ref);
-      if (updated) {
-        bodyEl.scrollTop += updated.getBoundingClientRect().top - offset;
-        updated.focus({preventScroll:true});
+      const item = sr.querySelector('[data-stone="'+t.dataset.stone+'"]');
+      if (item) {
+        bodyEl.scrollTop += item.getBoundingClientRect().top - top;
+        item.focus({preventScroll:true});
       }
       return;
     }
-    if (act.startsWith('log-')) {
-      if (act === 'log-filter') { JOURNAL.type = t.dataset.kind; JOURNAL.page = 0; }
-      if (act === 'log-prev') JOURNAL.page--;
-      if (act === 'log-next') JOURNAL.page++;
-      JOURNAL.dirty = true;
-      showJournal();
-      return;
-    }
-    if (act === 'auto') {
-      if (!CFG.auto && !canOperate(bundlePath(),readSnapshot().save)) return;
-      applyConfig({ auto: !CFG.auto });
-      saveCfg(true);
-      render();
-      fab();
-      tick();
-    }
-    else if (act === 'raid-team') {
-      CFG.optimizeRaid = !CFG.optimizeRaid;
-      saveCfg(); render();
-    }
-    else if (act === 'berries') {
-      CFG.berries = !CFG.berries;
-      AUTO.fruitCheck = null;
-      AUTO.fruitNote = '';
-      saveCfg(); render(true);
-    }
-    else if (act === 'refresh') { clientFor(bundlePath(),true); render(true); }
+    else if (act==='home'||act==='elite') { VIEW.page=act;render(); }
+    else if (act === 'refresh') { clientFor(bundlePath(),true);render(true); }
     else if (act === 'close' || act === 'min') {
       if (act === 'min') CFG.folded = !CFG.folded;
       else CFG.hud = false;
@@ -3058,14 +1516,8 @@
     if (r.hint) maps += '<div class="mmaps">' + r.hint + '</div>';
     var status = r.status ? '<div class="mmeta">' + r.status + '</div>' : '';
     var notice = r.notice ? '<div class="mvals"><span class="soon">' + r.notice + '</span></div>' : '';
-    var action = '';
-    if (kind === 'spot' && r.spotReady && !(r.ownN && r.ownS)) {
-      var selected = CFG.auto && CFG.spotKey === r.key;
-      action = '<div class="mmeta">' + (r.pending != null ? '已生成，回到对应章节就能沿途拾取。' :
-        '有空位就补上，满队从后排临时换人。集齐或停止后恢复，新队伍在宝可梦中心生效。') + '</div>' +
-        '<button type="button" class="main-action" data-act="spot" data-spot="' + r.key +
-        '" aria-pressed="' + selected + '">' + (selected ? '取消刷这颗' :
-          r.pending != null ? '自动前往拾取' : CFG.auto ? '自动带队刷这颗' : '自动带队并开始挂机') + '</button>';
+    if (kind === 'spot' && r.pending == null && !(ownN && ownS)) {
+      maps += '<div class="mmeta">请手动调整冒险队伍，队员到达宝可梦中心后生效。</div>';
     }
     var opened = VIEW.item === r.key;
     var soon = Math.min(r.remN,r.remS), short = '', timing = '';
@@ -3092,7 +1544,7 @@
       '<div class="mvals">' + (kind === 'other' ? '<span>'+r.line+'</span>' :
         ['普通','闪光'].map((color,index) => '<span class="'+(index ? soonS : soonN)+'">'+color+' '+
           (index ? r.s : r.n)+'</span>').join('')) + '</div>' +
-      maps + status + notice + action + '</div></div>';
+      maps + status + notice + '</div></div>';
   }
 
   function byRemaining(a, b) {
@@ -3141,40 +1593,8 @@
       sectionHtml('done', '已集齐', completed);
   }
 
-  function autoControlHtml() {
-    var note = CFG.auto ? '' : '<div class="fine">自动操作有账号风险' +
-      (CFG.berries ? '，会用树果' : '，已关闭用果') + '</div>';
-    return '<div class="mauto"><div data-track-alert role="status" aria-live="polite"></div>' +
-      '<div data-current hidden><div class="running"></div><b></b><div class="meta"></div>' +
-      '<div class="numbers"><span></span><span></span></div></div>' +
-      '<button type="button" class="main-action" data-act="auto" aria-pressed="' + CFG.auto + '">' +
-      (CFG.auto ? '停止挂机' : '开始挂机') + '</button>' + note +
-      (CFG.auto || LOOP.pending ? '<button type="button" class="morebtn" data-act="more" aria-expanded="' + VIEW.extra +
-        '">' + (VIEW.extra ? '收起详情' : '查看效率和详情') + '<span aria-hidden="true">' + (VIEW.extra ? '−' : '+') + '</span></button>' : '') +
-      '<div class="extra"' + (VIEW.extra && (CFG.auto || LOOP.pending) ? '' : ' hidden') + '>' +
-      '<div data-efficiency hidden></div><div class="mmeta" data-auto-status></div>' +
-      '<div class="mmeta" data-loop-status></div><div class="mmeta" data-auto-warning></div>' +
-      '<div class="mmeta" data-fruit-status></div><div class="mmeta" data-auto-delay></div>' +
-      '<div class="mmeta" data-auto-last></div></div></div>';
-  }
-
   function drawPanel(content,head) {
-    var html = '<div data-view="home">' + autoControlHtml() + content + '</div>' +
-      '<div data-view="history" data-journal hidden></div><div data-view="settings" hidden>' +
-      '<div class="setting"><div class="pair"><b>团战一键优化</b>' +
-      '<button type="button" data-act="raid-team" aria-pressed="' + CFG.optimizeRaid + '">' +
-      (CFG.optimizeRaid ? '已开 · 关闭' : '已关 · 开启') + '</button></div>' +
-      '<div class="mmeta">下次自动进团战前，让游戏选队。会更新这个首领的队伍，平时的冒险队伍不变。</div></div>' +
-      '<div class="setting"><div class="pair"><b>自动吃树果</b>' +
-      '<button type="button" data-act="berries" aria-pressed="' + CFG.berries + '">' +
-      (CFG.berries ? '已开 · 关闭' : '已关 · 开启') + '</button></div>' +
-      '<div class="mmeta">只在野外挂机时使用背包里的树果，帮你遇到目标。</div></div>' +
-      '<div class="setting"><b>怎么用</b><div>点“开始挂机”，先打团战，再刷野外。</div>' +
-      '<div>点石头名称，可以看地点和条件。</div><div>“隐藏”会继续挂机。要结束，请点“停止挂机”，等原循环恢复。</div></div>' +
-      '<div class="setting"><b>请留意</b><div>游戏将部分自动游玩工具列为作弊，挂机有账号风险。</div>' +
-      '<div class="mmeta">预计时间按本次速度推算。野外只算符合条件的战斗，团战只算胜利。</div></div>' +
-      '<div class="setting"><div class="pair"><b>脚本 v' + VERSION + '</b>' +
-      '<button type="button" data-act="refresh">刷新</button></div><div class="mmeta">' + head + '</div></div></div>';
+    const html = content + '<div class="foot">' + head + ' · 只读 v' + VERSION + '</div>';
     if (VIEW.html !== html || !bodyEl.firstChild) {
       var pos = bodyEl.scrollTop;
       var focused = sr.activeElement;
@@ -3183,13 +1603,10 @@
         focused?.dataset.act && bodyEl.contains(focused) ? '[data-act="' + focused.dataset.act + '"]' : '';
       bodyEl.innerHTML = html;
       VIEW.html = html;
-      showPage();
       bodyEl.scrollTop = pos;
       if (focusKey) bodyEl.querySelector(focusKey)?.focus({preventScroll:true});
-    } else showPage();
+    }
   }
-
-  // 即使面板关闭，也用同一份预测核对有效计数。喷火龙 X/Y 共享判定计数。
   function cachedRows(snapshot,bundle,scene,hour,force) {
     var sceneKey = JSON.stringify(scene);
     if (!CACHE.rows || force || CACHE.raw !== snapshot.raw || CACHE.bundle !== bundle ||
@@ -3199,12 +1616,6 @@
       if (profile && CACHE.profile === profile && CACHE.bundle === bundle && CACHE.rows) {
         updateNotices(CACHE.rows, next);
       } else CACHE.notices.clear();
-      var missed = next.ch.concat(next.wild,next.spot.filter(function (r) { return r.key === CFG.spotKey; }))
-        .filter(function (row) { return row.notice; });
-      var tags = new Set(missed.filter(function (r) { return r.tag; }).map(function (r) { return r.tag; }));
-      next.wild.forEach(function (r) { r.unconfirmed = tags.has(r.tag); });
-      if (missed.length) next.warning = '掉落未确认，暂时跳过 ' +
-        missed.map(function (r) { return r.name; }).join('、') + '。存档确认后恢复。';
       Object.assign(CACHE,{raw:snapshot.raw,bundle:bundle,scene:sceneKey,hour:hour,profile:profile,rows:next});
     }
     return CACHE.rows;
@@ -3219,32 +1630,24 @@
     hour ??= raidHour(Date.now());
     if (scene === undefined) scene = clientFor(bundle).prediction ? sceneConditions() : null;
     const {save,raw} = snapshot;
-    loadJournal(save && seedOf(save) ? loopKey(save) : '');
     if (!save) {
+      Elite.sync();
       CACHE = {raw,bundle,hour,scene:JSON.stringify(scene),profile:'',rows:null,notices:new Map()};
       drawPanel('<div class="warn">未读取到有效存档，请先进入游戏。</div>','等待游戏载入');
-      setAutoStatus(AUTO.message);
       return;
     }
     const rows = cachedRows(snapshot,bundle,scene,hour,force);
+    Elite.sync();
+    const c=clientState(bundle,save),summary=checkSummary(c);
     const now = Date.now();
-    const phase = phaseForFarming(now,scene);
-    for (const record of rows.wild) record.hint = encounterHint(record,save,phase,now);
+    const phase = displayPhase(now,scene);
+    const hints=c.prediction&&routesOk(c);
+    for(const record of rows.wild) record.hint=hints?encounterHint(record,save,phase,now):'';
     const {problem,unlocked} = rows.progress;
-    const c=clientState(bundle,save), summary=checkSummary(c);
     const notice = problem || ('游戏 '+c.label+' · '+(unlocked ? '已通关卡洛斯联盟' : '卡洛斯联盟尚未通关'));
-    const warning = problem || !unlocked || !c.auto ? '<div class="warn">'+(problem || (!unlocked?notice:checkMessage(c,'auto')))+'</div>' : '';
+    const warning = problem || !unlocked ? '<div class="warn">'+notice+'</div>' : '';
     const info=summary?'<div class="mmeta" data-build-check>兼容检查 · '+summary+'</div>':'';
-    drawPanel(info+warning+panelSections(rows),notice+(summary?' · '+summary:''));
-    for(const btn of bodyEl.querySelectorAll('[data-act="auto"],[data-act="spot"]')) {
-      btn.disabled=!c.auto && !(CFG.auto && btn.dataset.act==='auto');
-      if(btn.disabled && btn.dataset.act==='auto')btn.textContent=c.mode==='checking'?'校验中…':'挂机暂停';
-    }
-    loopStatus(LOOP.message);
-    setAutoStatus(AUTO.message || (CFG.auto ? '团战优先，空档按野外剩余次数选择' : ''));
-    showStats();
-    showAlert();
-    showJournal();
+    drawPanel(info+warning+panelSections(rows),warning ? '进化石' : notice);
   }
 
   var CACHE = { raw: null, bundle: '', scene: '', hour: null, rows: null, profile: '', notices: new Map() };
@@ -3270,99 +1673,6 @@
     });
   }
 
-  var checkRestore = true;
-  function tick() {
-    var panelVisible = CFG.hud && !CFG.folded;
-    if (!panelVisible && !CFG.auto && !LOOP.pending && !checkRestore) return;
-    var snapshot = readSnapshot();
-    var bundle = bundlePath();
-    var client = clientState(bundle,snapshot.save);
-    var scene = client.prediction ? sceneConditions() : null;
-    var stamp = [bundle,client.mode,client.prediction,client.auto,client.elite].join(':');
-    if (CACHE.stamp !== stamp) { CACHE.bundle=''; CACHE.stamp=stamp; }
-    var now = Date.now(), hour = raidHour(now);
-    var stored = readCfg();
-    if (CFG.auto && stored?.auto && stored.autoOwner === CFG.autoOwner) {
-      CFG.spotKey = stored.spotKey || '';
-      CFG.spotOnly = !!stored.spotOnly;
-    }
-    if (CFG.auto && stored && (!stored.auto || stored.autoOwner !== CFG.autoOwner)) {
-      if (stored.auto) releaseControl();
-      applyConfig({auto:false});
-      setAutoStatus('其他页面已更改挂机设置，本页已停止');
-      if (panelVisible) render(true,snapshot,bundle,scene,hour);
-      fab();
-    }
-    if (panelVisible && (CACHE.raw !== snapshot.raw || CACHE.bundle !== bundle ||
-        CACHE.scene !== JSON.stringify(scene) || CACHE.hour !== hour)) {
-      render(false, snapshot, bundle, scene, hour);
-    }
-    if (CFG.auto) {
-      var save = snapshot.save;
-      if (!stored || !save || !seedOf(save) || !client.auto || CFG.autoOwner !== loopKey(save)) {
-        releaseControl();
-        resetTracking('');
-        showStats();
-        AUTO.openedMap = false;
-        AUTO.profile = AUTO.last = AUTO.fruitNote = '';
-        AUTO.forecast = AUTO.farm = null;
-        PACE.last = null;
-        LOOP.pending = false;
-        loopStatus('');
-        setAutoStatus(!stored ? '读取挂机设置失败，已暂停' : !bundle ? '等待游戏加载' :
-          !client.auto ? checkMessage(client,'auto') :
-          !save || !seedOf(save) ? '等待读取训练家存档' :
-          '训练家已切换，挂机暂停。要改绑当前账号，请关闭后重新开启');
-        return;
-      }
-      cachedRows(snapshot,bundle,scene,hour);
-      if (!takeControl(now)) {
-        PACE.last = null;
-        resetTracking('');
-        showStats();
-        setAutoStatus(CONTROL.problem);
-        return;
-      }
-      if (TRACK.owner !== CFG.autoOwner) {
-        loadJournal(CFG.autoOwner,true);
-        resetTracking(CFG.autoOwner);
-        recordEvent('session','开始记录挂机进度',now);
-      }
-      recordStones(save,now);
-      sampleTarget(save,now);
-      if (now >= AUTO.retryAt) TRACK.active = false;
-      try { runAuto(snapshot, bundle, scene, hour, now); }
-      finally {
-        if (!TRACK.active) pauseTracking();
-        updateAlert(now,save);
-        showStats();
-        showJournal();
-      }
-    }
-    else if (LOOP.pending || checkRestore || panelVisible) {
-      if (stored?.auto && stored.autoOwner) {
-        releaseControl();
-        loopStatus('其他页面已启用挂机，本页不调整循环');
-        return;
-      }
-      if (snapshot.save && seedOf(snapshot.save)) checkRestore = false;
-      restoreIfNeeded(snapshot.save,bundle,now);
-    }
-  }
-
-  function noticeManualInput(event) {
-    if ((!CFG.auto && !LOOP.pending) || !event.isTrusted || (host && event.composedPath().includes(host)) ||
-        event.target.closest?.('#pcg-mega-fab')) return;
-    PACE.last = null;
-    AUTO.manualUntil = Date.now() + 12 * 1000;
-    if (document.querySelector('#screen-team.active')) TEAM_UI.owner = '';
-    pauseTracking();
-    if (event.target.closest?.('.mp-go[data-go],.mp-go[data-zone]')) rememberRaid(null);
-    AUTO.openedMap = false;
-    AUTO.forecast = null;
-    AUTO.farm = null;
-  }
-
   const launcherCSS = `
     #pcg-mega-fab {
       display:inline-flex;align-items:center;justify-content:center;gap:7px;flex-shrink:0;
@@ -3376,9 +1686,6 @@
       clip-path:polygon(50% 0,98% 26%,98% 74%,50% 100%,2% 74%,2% 26%)
     }
     #pcg-mega-fab:hover,#pcg-mega-fab.on {background:#463864;border-color:#c7b6ff}
-    #pcg-mega-fab.auto {border-color:#83e4bf;color:#aefadc}
-    #pcg-mega-fab[data-alert] {border-color:#ffac75;color:#ffe2c2}
-    #pcg-mega-fab[data-alert]::after {content:"!";font-weight:900;color:#ffb269}
     @media (max-width:620px),(pointer:coarse) {
       #pcg-mega-fab {min-height:44px;padding-inline:7px;font-size:15px}
       #pcg-mega-fab::before {display:none}
@@ -3388,7 +1695,6 @@
     CFG.hud = !CFG.hud;
     if (CFG.hud) {
       CFG.folded = false;
-      if (TRACK.alert) VIEW.page = 'home';
     }
     saveCfg();
     render();
@@ -3405,7 +1711,7 @@
         id:'pcg-mega-fab',type:'button',textContent:'进化石'
       });
       button.addEventListener('click',toggleProgress);
-      button.setAttribute('aria-label','打开或隐藏进化石面板');
+      button.setAttribute('aria-label','打开或隐藏只读进化石面板');
       let group = bar.querySelector('#pcg-fabbox');
       if (!group) {
         group = document.createElement('span');
@@ -3416,21 +1722,13 @@
       group.append(button);
     }
     button.classList.toggle('on',!!CFG.hud);
-    button.classList.toggle('auto',!!CFG.auto);
     button.setAttribute('aria-expanded',String(!!CFG.hud));
-    showAlert();
   }
-
-  function updatePanel() {
-    try {
-      fab();
-      if (CFG.hud && !host?.isConnected) render();
-      tick();
-      if (VIEW.page === 'elite' && CFG.hud && !CFG.folded) Elite.sync();
-    } catch (error) {
-      if (CFG.auto) setAutoStatus('自动选择遇到异常，正在重试 · '+error.name);
-      console.warn('[Mega] 刷新失败',error);
-    }
+  function updatePanel(){ if (CFG.hud && !CFG.folded) render(true); }
+  function tick() {
+    fab();
+    if (!CFG.hud || CFG.folded || document.hidden) return;
+    render();
   }
 
   // 精英培养 · 仅使用本地快照。独立模拟，所有操作都只针对副本。
@@ -3640,17 +1938,23 @@
           .map((u) => byUid.get(u))
           .filter(Number.isInteger);
       const add = (tag, id, reg, best, o) => {
-        if (best >= 5) return;
-        if (opt.scope && opt.scope !== 'all' && opt.scope !== tag && opt.scope !== reg) return;
+        const cx = s.elite?.[id]?.cx;
+        const chroma =
+          tag === 'zone' && best === 5 && D.chroma?.knobs[o.foe] && !cx?.caught ? (o.mega || cx?.won ? 2 : 1) : 0;
+        if (best >= 5 && !chroma) return;
+        if ((opt.scope === 'chroma' && !chroma) || (opt.scope === 'regular' && chroma)) return;
+        if (opt.scope && !['all', 'regular', 'chroma'].includes(opt.scope) && opt.scope !== tag && opt.scope !== reg)
+          return;
         const name = tag + ':' + id,
-          t = best + 1;
+          t = chroma ? 5 : best + 1;
         targets.push({
           ...o,
           tag,
           reg,
           t,
           id,
-          key: name + '/' + t,
+          chroma,
+          key: name + '/' + (chroma ? 'cx' + chroma : t),
           team: team(name),
           side: side(reg),
           night: o.moon ? true : o.when ? o.when === 'night' : night,
@@ -3692,6 +1996,7 @@
           const n = count(s.mega?.[c]?.[k]?.[0]);
           if (n) wallet[c + '.' + k] = n;
         }
+      targets.sort((a, b) => b.chroma - a.chroma);
       return {
         targets,
         mons,
@@ -3715,7 +2020,7 @@
       const d = facts[m.id],
         lv = m.lv,
         rank = m.r <= f.t ? m.r : f.t + (m.r - f.t) * 0.1;
-      const scale = (1 + (m.sh ? p.bonus[d.reg] || 0 : 0)) * 1.15 ** rank;
+      const scale = (1 + (m.chroma ? D.chroma.boost : m.sh ? p.bonus[d.reg] || 0 : 0)) * 1.15 ** rank;
       const values = d.stats.map((base, i) => {
         const k = attributes[i],
           n = clamp((m.taste?.up?.[k] || 0) / 25, 0, 1);
@@ -3765,7 +2070,7 @@
             {
               ids: [f.foe],
               ...(() => {
-                const [mult, power] = z.knobs[f.foe][f.t - 1];
+                const [mult, power] = f.chroma ? D.chroma.knobs[f.foe] : z.knobs[f.foe][f.t - 1];
                 return { power, health: 4.5 * mult };
               })(),
             },
@@ -3843,7 +2148,7 @@
       for (const st of stages) {
         st.mul = zone ? st.power : 1.3 * st.power;
         const hm = st.health ?? st.mul * Math.max(1, 6 / st.ids.length) ** 0.7;
-        st.foes = st.ids.map((id) => profile({ id, r: f.t, lv: 100 }, true, hm));
+        st.foes = st.ids.map((id) => profile({ id, r: f.t, lv: 100, chroma: !!f.chroma }, true, hm));
       }
       function copy(a, d) {
         if (a.id !== 132 || d.id === 132) return a;
@@ -4792,6 +3097,12 @@
       const forecast = p.targets
         .filter((f) => f.t < 5)
         .map((f) => ({ ...f, t: f.t + 1, parent: f.key, key: f.tag + ':' + f.id + '/' + (f.t + 1) }));
+      if (opt.scope !== 'regular' && D.chroma)
+        for (const f of p.targets) {
+          if (f.tag !== 'zone' || f.t !== 5 || f.chroma || !D.chroma.knobs[f.foe]) continue;
+          const chroma = f.mega ? 2 : 1;
+          forecast.push({ ...f, chroma, parent: f.key, key: 'zone:' + f.id + '/cx' + chroma });
+        }
       return [...p.targets, ...forecast];
     }
     api.agenda = agenda;
@@ -4988,6 +3299,7 @@
       return {
         id,
         name: m.name,
+        cx: data.cxScores?.[id] ?? 0,
         score,
         early,
         plain,
@@ -5017,18 +3329,24 @@
     function match(f, count, night) {
       const n = f.foe ? 300 : 164,
         i = ((night ? book.length - 5 : 0) + count - 6) * 2;
-      return { team: teams[f.values[i]], win: f.values[i + 1] / n, n };
+      const values = f.foe && f.chroma ? data.cxRuns[f.foe] : f.values;
+      return { team: teams[values[i]], win: values[i + 1] / n, n };
     }
-    function summary(count) {
+    function summary(count, chroma = false) {
       const by = new Map();
       for (const f of fights) {
+        if (chroma && !f.foe) continue;
         const prior = by.get(f.id) || [];
-        for (const night of [false, true]) prior.push(match(f, count, night).win);
+        for (const night of [false, true]) prior.push(match(chroma ? { ...f, chroma: 2 } : f, count, night).win);
         by.set(f.id, prior);
       }
       const mean = (xs) => xs.reduce((s, x) => s + x, 0) / xs.length;
       const rates = [...by.values()].map(mean);
-      return { avg: mean(rates) * 100, total: rates.length, high: rates.filter((x) => x >= 0.8).length };
+      return {
+        avg: mean(rates) * 100,
+        total: rates.length,
+        high: rates.filter((x) => x + 1e-12 >= (chroma ? 0.95 : 0.8)).length,
+      };
     }
     // 只追溯游戏允许的进化边。共享图鉴编号的形态（例如两种酋雷姆）并不等于可以互转。
     const prev = new Map(),
@@ -5185,11 +3503,12 @@
       const challenge = {
         id,
         foe,
+        chroma: foe && f.chroma ? 2 : 0,
         tag: foe ? 'zone' : 'league',
         t: 5,
         night,
         side: 'all',
-        key: (foe ? 'zone:' + id + '-' + foe : 'league:' + id) + '/5',
+        key: (foe ? 'zone:' + id + '-' + foe : 'league:' + id) + '/5' + (foe && f.chroma ? 'cx' : ''),
       };
       const bonus = profile === 'mine' ? p.bonus : Object.fromEntries(Object.keys(D.region).map((k) => [k, 0.2]));
       const state = { auto: true, bonus };
@@ -5225,7 +3544,15 @@
       for (const key of paths(id).keys()) for (const s of data.story[key] || []) out.push(names(key) + ' · ' + s);
       return out;
     }
+    const cxMerit = {},
+      peak = {};
+    for (const x of list) peak[x.slot] = Math.max(1, peak[x.slot] || 0, x.cx);
+    for (const x of list) cxMerit[x.id] = (Math.max(0, x.cx) / peak[x.slot]) * (x.slot === 'dual' ? 0.5 : 1);
+    for (const stone of Object.values(D.stones))
+      cxMerit[stone.base] = Math.max(cxMerit[stone.base] || 0, (cxMerit[stone.id] || 0) * 0.96);
     return {
+      cxTrials: data.cxTrials,
+      cxMerit,
       list,
       book,
       hints,
@@ -5309,7 +3636,10 @@
     const grade = (n) => ['0', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ'][n] || '?';
     const monName = (m) => (m.sh ? '✦ ' : '') + (db.mons[m.id]?.name || '未知');
     const level = (m) => 'Lv.' + m.lv + ' · ' + grade(m.r) + '阶';
-    const name = (f) => (f.tag === 'zone' ? db.mons[f.foe].name : engine.label[f.id] + '联盟') + ' ' + grade(f.t);
+    const name = (f) =>
+      f.chroma
+        ? '✦ ' + db.mons[f.foe].name + (f.chroma === 1 ? ' · 首胜' : ' · 捕获')
+        : (f.tag === 'zone' ? db.mons[f.foe].name : engine.label[f.id] + '联盟') + ' ' + grade(f.t);
     const find = (k) =>
       view.targets.find((f) => f.key === k) || engine.agenda(view, settings).find((f) => f.key === k);
     const title = (k) => (find(k) ? name(find(k)) : '精英');
@@ -5388,6 +3718,7 @@
         limit: 18,
         foe: '384',
         period: 'now',
+        boss: 'regular',
         profile: 'full',
         tryId: null,
       };
@@ -5535,6 +3866,7 @@
       if (k === 'rd-reference') {
         if (roadRefresh()) {
           road.foe = target.dataset.id;
+          road.boss = target.dataset.boss || 'regular';
           road.tryId = null;
           road.tab = 'battle';
           paint();
@@ -5543,6 +3875,10 @@
       }
       if (!road.open) return true;
       if (k === 'rd-try' || k === 'rd-clear') {
+        if (road.tab === 'list') {
+          road.boss = road.order === 'cx' ? 'cx' : 'regular';
+          if (road.boss === 'cx' && !atlas.fights.find((f) => String(f.foe) === road.foe)) road.foe = '384';
+        }
         road.tryId = k === 'rd-clear' ? null : Number(target.dataset.id);
         road.tab = 'battle';
         paint();
@@ -5559,6 +3895,10 @@
         target.outerHTML = rdRows(atlas.lookup(road, road.p), start);
         root.querySelectorAll('[data-candidate]>summary')[start]?.focus({ preventScroll: true });
         return true;
+      }
+      if (k === 'rd-list' && road.tab === 'battle' && road.boss === 'cx') {
+        road.order = 'cx';
+        road.limit = 18;
       }
       if (['rd-path', 'rd-list', 'rd-battle'].includes(k)) {
         road.tab = k.slice(3);
@@ -5577,12 +3917,13 @@
         return;
       }
       if (key === 'count') road.count = Number(el.value);
-      if (['profile', 'foe', 'period'].includes(key)) road[key] = el.value;
+      if (['profile', 'foe', 'period', 'boss'].includes(key)) road[key] = el.value;
       paint();
       root.querySelector('[data-road="' + key + '"]')?.focus({ preventScroll: true });
     }
     const rdOrders = [
       ['score', '长期 · 日夜平均'],
+      ['cx', '异色首领 · 日夜平均'],
       ['early', '中期 · Ⅲ阶'],
       ['plain', '普通版 · Ⅴ阶'],
       ['zone', '只看精英'],
@@ -5617,7 +3958,7 @@
         h = atlas.hints[id];
       const header = pair(
         '#' + id + ' · ' + engine.label[db.mons[id].reg],
-        x.reviewed ? '已复测' : '初筛参考',
+        road.order === 'cx' ? '异色对照' : x.reviewed ? '已复测' : '初筛参考',
         'ep-small',
       );
       const noteRole =
@@ -5630,7 +3971,7 @@
         (mark ? note(mark, 'ok') : '') +
         noteRole +
         (h ? note(h[3]) : '') +
-        note('优势对局　' + x.best.join('、')) +
+        note('普通精英与联盟优势对局　' + x.best.join('、')) +
         rdPossession(s) +
         rdBill(s) +
         rdWhere(id) +
@@ -5689,7 +4030,12 @@
               '长期按Ⅴ阶、100 级、全员异色 +20% 计算，日夜平均。中期按Ⅲ阶、异色 +6%，普通版按Ⅴ阶无异色，均以白天为主，限时关按开放时段。',
             ) +
             note(
-              '离线共 ' +
+              '异色首领单独比较 68 项挑战，不含联盟。日夜等权，轮换形态在同一关内平均，共 ' +
+                num(atlas.cxTrials) +
+                ' 场。',
+            ) +
+            note(
+              '普通对照共 ' +
                 num(atlas.tested) +
                 ' 场单只对照，覆盖 ' +
                 atlas.list.length +
@@ -5743,6 +4089,7 @@
       const c = clientFor(bundlePath());
       return (
         c.elite &&
+        routesOk(c) &&
         !c.changed?.some((x) =>
           ['encounters', 'routes', 'tiers', 'wildConfig', 'daily', 'stones', 'drops', 'raids', 'raidConfig'].includes(
             x,
@@ -6002,7 +4349,14 @@
     function rdBattle() {
       const idOf = (f) => String(f.foe || f.id),
         p = road.p;
-      const f = atlas.fights.find((v) => idOf(v) === road.foe) || atlas.fights[0];
+      const selected = atlas.fights.find((v) => idOf(v) === road.foe) || atlas.fights[0];
+      const f = selected.foe && road.boss === 'cx' ? { ...selected, chroma: 2 } : selected;
+      const boss = f.foe
+        ? rdField('boss', '首领形态', [
+            ['regular', '普通Ⅴ阶'],
+            ['cx', '异色首领'],
+          ])
+        : '';
       const enemy = rdField(
         'foe',
         '精英 / 联盟',
@@ -6024,7 +4378,7 @@
         ['common', '传说普通版'],
         ['plain', '全员普通版'],
       ]);
-      const head = '<div class="ep-fields rd-options">' + enemy + rdCount() + time + profile + '</div>';
+      const head = '<div class="ep-fields rd-options">' + enemy + rdCount() + time + profile + boss + '</div>';
       const night = f.when ? f.when === 'night' : road.period === 'now' ? p.night : road.period === 'night';
       const calc = (count, candidate) =>
         road.profile === 'full' && !candidate
@@ -6047,7 +4401,7 @@
               ? '全员普通版'
               : '全员异色 +20%';
       const label = windows(f) || (f.id === 386 ? '形态轮换' : '');
-      const title = f.title + ' Ⅴ' + (label ? ' · ' + label : '');
+      const title = (f.chroma ? '✦ 异色 ' + f.title : f.title + ' Ⅴ') + (label ? ' · ' + label : '');
       const rates = same ? pct(base.win) : pct(base.win) + ' → ' + pct(pick.win);
       const summary =
         '<div class="ep-card hero">' +
@@ -6140,7 +4494,8 @@
     }
     function rdPath() {
       const b = atlas.budget(road.count, road.p),
-        t = atlas.summary(road.count);
+        t = atlas.summary(road.count),
+        cx = atlas.summary(road.count, true);
       const done = b.rows.filter((r) => r.done).length,
         have = b.rows.filter((r) => r.shiny).length;
       const [title, action] = rdNext(b);
@@ -6178,14 +4533,20 @@
           b.rows.map((r) => pair(pokemon(r.id), r.short ? '缺 ' + r.short + ' 颗' : '够用', 'ep-amount')).join(''),
       );
       const stats = more(
-        '<div class="ep-title"><b>满配参考　' +
+        '<div class="ep-title"><b>普通Ⅴ阶　' +
           t.high +
           ' / ' +
           t.total +
           ' 关</b><small>胜率达 80% · 平均 ' +
           t.avg.toFixed(1) +
+          '%</small><b>✦ 异色首领　' +
+          cx.high +
+          ' / ' +
+          cx.total +
+          ' 关</b><small>胜率达 95% · 平均 ' +
+          cx.avg.toFixed(1) +
           '%</small></div>',
-        pair('培养数量', '平均胜率　达标关数', 'ep-small') +
+        pair('普通Ⅴ阶 · 80%', '平均胜率　达标关数', 'ep-small') +
           Array.from({ length: 9 }, (_, j) => {
             const v = atlas.summary(6 + j);
             return pair(
@@ -6194,8 +4555,17 @@
               'ep-amount' + (j + 6 === road.count ? ' ok' : ''),
             );
           }).join('') +
+          pair('异色首领 · 95%', '平均胜率　达标关数', 'ep-small') +
+          Array.from({ length: 9 }, (_, j) => {
+            const v = atlas.summary(6 + j, true);
+            return pair(
+              6 + j + ' 只',
+              v.avg.toFixed(1) + '%　' + v.high + ' / ' + v.total,
+              'ep-amount' + (j + 6 === road.count ? ' ok' : ''),
+            );
+          }).join('') +
           note(
-            '每关从已培养成员中选 6 只。100 级、Ⅴ阶、全异色 +20%，无口味加成，开启自动换人。68 个精英与 6 个联盟等权，昼夜平均，轮换形态合算一关。',
+            '异色首领独立配队，不计联盟。每关从已培养成员中选 6 只。100 级、Ⅴ阶、全异色 +20%，无口味加成，开启自动换人。68 个精英与 6 个联盟等权，昼夜平均，轮换形态合算一关。',
           ) +
           note('整队模拟供长期规划。限时和轮换首领按开放时估算。当前队伍胜率请看「我的存档」。'),
       );
@@ -6339,6 +4709,8 @@
         '</div>';
       const scope = field('scope', '关卡范围', [
         ['all', '全部精英'],
+        ['chroma', '仅异色首领'],
+        ['regular', '普通精英与联盟'],
         ['zone', '传说与超级'],
         ['league', '仅联盟'],
         ...Object.entries(engine.label),
@@ -6381,7 +4753,8 @@
     }
     function home() {
       const all = view.mons.length,
-        areas = view.targets.length;
+        areas = view.targets.length,
+        cx = view.targets.filter((f) => f.chroma).length;
       const meta =
         pair('<b>精英培养</b>', '<span class="ep-pill">只读试算</span>', 'ep-lead') +
         '<div class="ep-stats"><div><b>' +
@@ -6395,6 +4768,14 @@
         ? '尚未解锁地下大洞窟，获得神奥森林徽章后再来。'
         : !areas
           ? '当前范围没有可试算的下一阶。请检查关卡范围或解锁进度。'
+          : '';
+      const focus = settings.scope === 'chroma';
+      if (view.unlocked && focus && !areas)
+        info = '当前没有待挑战的异色首领。先通关普通Ⅴ阶，已捕获的首领会自动移除。';
+      const shortcut = focus
+        ? button('all-scope', '查看全部精英', 'ep-light')
+        : cx
+          ? button('cx-scope', '✦ 专攻异色首领 · ' + cx + ' 关 · 目标 95%', 'ep-light')
           : '';
       const hint =
         settings.mode === 'free'
@@ -6410,10 +4791,15 @@
         '<div class="ep-card hero">' +
         meta +
         '</div>' +
+        shortcut +
         options() +
         note(info || hint, info ? 'warm' : '') +
         button('start', '开始试算', 'ep-primary', info ? 'disabled' : '') +
-        note('不换队、不消耗道具。' + (CFG.auto ? '原有 Mega 挂机仍在运行。' : '')) +
+        note(
+          focus
+            ? '只计算战斗胜率。首胜解锁捕获战，捕获战每次获胜后有 ' + pct(db.chroma.catch) + ' 机会捕获。'
+            : '只读存档，不换队、不消耗道具。',
+        ) +
         dexTable() +
         (!view.auto ? note('游戏的自动换人已关闭，联盟按上场顺序计算。', 'warm') : '') +
         (view.unknown ? note('有 ' + view.unknown + ' 只资料不全，已排除。', 'warm') : '') +
@@ -6480,7 +4866,8 @@
         id = sig,
         user = who,
         opts = { ...settings };
-      if (opts.mode === 'long' && opts.road) opts.merit = roadModel().merit;
+      if (opts.mode === 'long' && opts.road)
+        opts.merit = data.targets.every((f) => f.chroma) ? roadModel().cxMerit : roadModel().merit;
       report = null;
       paint();
       const fail = (err) => {
@@ -6689,8 +5076,11 @@
         '">' +
         (delta || '提升进度') +
         '</span>';
-      const mark = settings.mode === 'long' && settings.road ? goalMark(a.to.id) : '';
+      const mark =
+        settings.mode === 'long' && settings.road && !report.rows.every((r) => r.f.chroma) ? goalMark(a.to.id) : '';
+      const addedCx = a.gained.filter((key) => find(key)?.chroma).length;
       const info =
+        (addedCx ? note('✦ 异色首领新增达标 ' + addedCx + ' 关', 'ok') : '') +
         (mark ? note(mark, 'ok') : '') +
         pair('当前 ' + level(a.from), kind ? kind : engine.label[a.from.reg] || '', 'ep-small') +
         reuse +
@@ -6830,7 +5220,9 @@
         '</small></div><span class="' +
         (ok && (!f.parent || r.ready) ? 'ok' : 'ep-soft') +
         '">' +
-        (v.n ? pct(r.before.win) + ' → ' + pct(v.win) : '—') +
+        (v.n
+          ? (report.steps.length ? pct(r.before.win) : r.current.n ? pct(r.current.win) : '—') + ' → ' + pct(v.win)
+          : '—') +
         '</span>';
       let info =
         (f.parent ? note('后阶预演 · 先通过 ' + title(f.parent) + ' 才能挑战。') : '') +
@@ -6864,12 +5256,25 @@
         if (f.tag === 'zone' && v.win === 0)
           info += note('这轮没试出胜场，平均还剩 ' + pct(1 - v.progress) + ' 血量。');
       }
-      info += button('rd-reference', '查看全图鉴Ⅴ阶换人参考', 'ep-light', 'data-id="' + (f.foe || f.id) + '"');
+      if (f.chroma)
+        info += note(
+          f.chroma === 1
+            ? '异色首胜后才能进入捕获战。两阶段首领强度相同。'
+            : '捕获战每次获胜后有 ' + pct(db.chroma.catch) + ' 机会捕获。胜率与捕获率分开计算。',
+        );
+      info += button(
+        'rd-reference',
+        f.chroma ? '查看异色首领换人参考' : '查看全图鉴Ⅴ阶换人参考',
+        'ep-light',
+        'data-id="' + (f.foe || f.id) + '" data-boss="' + (f.chroma ? 'cx' : 'regular') + '"',
+      );
       return more(header, info).replace('<details ', '<details data-fight="' + f.key + '" ');
     }
     function teams() {
       const rules = {
         all: () => true,
+        cx: (r) => !!r.f.chroma,
+        stable: (r) => r.f.chroma && r.before.win >= 0.95,
         free: (r) => !cutoff(r.current.win) && cutoff(r.before.win),
         new: (r) => !cutoff(r.before.win) && cutoff(r.after.win),
         now: (r) => cutoff(r.before.win),
@@ -6879,10 +5284,23 @@
       const list = (future ? report.future.slice() : report.rows.filter(rules[filter])).sort(
         (a, b) =>
           Number(b.passAfter && !b.passBefore) - Number(a.passAfter && !a.passBefore) ||
+          Number(!!b.f.chroma) - Number(!!a.f.chroma) ||
           b.after.win - a.after.win ||
           b.after.progress - a.after.progress,
       );
+      const cx = report.rows.filter((r) => r.f.chroma);
+      const fast = cx.length
+        ? '<div class="ep-filters">' +
+          [
+            ...(cx.length < report.rows.length ? [['cx', '✦ 异色 ' + cx.length]] : []),
+            ['stable', '换队 ≥95% · ' + cx.filter(rules.stable).length],
+          ]
+            .map(([k, v]) => button('filter', v, '', 'aria-pressed="' + (k === filter) + '" data-id="' + k + '"'))
+            .join('') +
+          '</div>'
+        : '';
       return (
+        fast +
         (filter === 'free' ? note('只展示靠换队新达标的关卡。') : '') +
         '<div class="ep-filters">' +
         [
@@ -6898,7 +5316,7 @@
         note(
           future
             ? '后阶预演 · ' + list.length + ' 关，预计新增 ' + report.futureGain + ' 关，需前一阶也达标。'
-            : '换队后 → 培养后 · 点开看阵容。限时关按开放时估算。',
+            : (report.steps.length ? '换队后 → 培养后' : '原阵容 → 换队后') + ' · 点开看阵容。限时关按开放时估算。',
         ) +
         (list.map(encounter).join('') || note('这组暂时没有关卡。'))
       );
@@ -6973,7 +5391,14 @@
         button('start', '重新试算', 'ep-quiet') +
         '</div>';
       const summary = pair(
-        '<span>' + preference() + '<br>' + r.rows.length + ' 关 · 每队 ' + r.n + ' 次</span>',
+        '<span>' +
+          (r.rows.every((r) => r.f.chroma) ? '✦ 异色首领 · ' : '') +
+          preference() +
+          '<br>' +
+          r.rows.length +
+          ' 关 · 每队 ' +
+          r.n +
+          ' 次</span>',
         button('adjust', '调整方案', 'ep-quiet'),
         'ep-small',
       );
@@ -6986,7 +5411,9 @@
         (tab === 'teams' ? teams() : tab === 'cost' ? costs() : training()) +
         more(
           '试算说明',
-          note('当前关卡是每个已解锁区域和联盟的第一道未过关卡。长期培养另算后一阶，最高到Ⅴ，预演单独列出。') +
+          note(
+            '当前关卡是每个已解锁区域和联盟的第一道未过关卡。长期培养另算后一阶，普通Ⅴ阶之后预演异色首领。联盟止于Ⅴ阶。',
+          ) +
             note(
               '使用独立模拟器。夜间、固定天气、等阶衰减、口味、闪光图鉴和禁用招式会影响结果。联盟按整轮通关计算。',
             ) +
@@ -7054,6 +5481,17 @@
       if (!target) return;
       const k = target.dataset.ep;
       if (roadClick(k, target)) return;
+      if (k === 'cx-scope' || k === 'all-scope') {
+        const cx = k === 'cx-scope';
+        settings.scope = cx ? 'chroma' : 'all';
+        if (cx) {
+          settings.threshold = 0.95;
+          settings.mode = 'long';
+        }
+        put(prefKey, settings);
+        update();
+        return;
+      }
       if (k === 'start') start();
       if (k === 'cancel') {
         stop();
@@ -7117,6 +5555,7 @@
               ? Number(el.value)
               : el.value;
       settings[k] = value;
+      if (k === 'scope' && value === 'chroma') settings.threshold = 0.95;
       put(prefKey, settings);
       const open = el.closest('details') != null;
       try {
@@ -7202,6 +5641,7 @@
         hereData.key !== sig &&
         (!view ||
           hereData.data.targets.length !== view.targets.length ||
+          hereData.data.targets.some((f, i) => f.key !== view.targets[i]?.key) ||
           hereData.data.mons.length !== view.mons.length ||
           Object.keys(view.dex).some((k) => hereData.data.dex[k].n !== view.dex[k].n))
       )
@@ -8842,7 +7282,42 @@
       [103,589,609,437,55501,250],
       [103,437,445,435,64602,70031],
       [103,464,437,445,64602,70031],
-      [103,464,437,445,382,70031]],"runs":[[145,145,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],
+      [103,464,437,445,382,70031],
+      [103,589,464,697,64602,72481],
+      [103,464,697,437,250,72481],
+      [464,697,445,55501,382,72481],
+      [464,697,445,435,382,72481],
+      [103,589,609,697,64602,72481],
+      [103,589,464,609,437,250],
+      [103,464,609,445,250,72481],
+      [103,589,464,445,382,72481],
+      [103,464,609,445,64602,70031],
+      [103,609,697,437,250,70031],
+      [103,609,445,55501,250,70031],
+      [103,589,437,435,250,70031],
+      [589,464,609,437,250,70031],
+      [464,609,697,437,64602,72481],
+      [464,697,55501,435,64602,72481],
+      [103,437,445,435,250,72481],
+      [103,437,445,435,382,70031],
+      [103,589,55501,435,382,72481],
+      [103,464,697,437,64602,72481],
+      [103,589,464,445,64602,72481],
+      [464,609,697,55501,250,72481],
+      [103,589,437,55501,64602,70031],
+      [103,609,437,55501,250,70031],
+      [103,589,464,437,250,72481],
+      [103,589,609,437,64602,72481],
+      [103,589,437,445,64602,72481],
+      [589,437,445,435,64602,72481],
+      [589,609,437,445,64602,72481],
+      [464,609,437,445,64602,72481],
+      [103,589,464,437,250,70031],
+      [103,589,437,445,382,70031],
+      [103,464,697,445,64602,70031],
+      [103,437,445,55501,382,70031],
+      [589,464,609,437,64602,72481],
+      [103,589,697,437,64602,72481]],"runs":[[145,145,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],
       [144,144,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],
       [146,146,0,222,1,246,1,246,2,300,2,300,2,300,2,300,2,300,2,300,0,225,1,251,1,251,2,300,2,300,2,300,2,300,2,300,2,300],
       [150,150,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
@@ -8918,9 +7393,9 @@
       ["hoenn",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
       ["sinnoh",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
       ["unova",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
-      ["kalos",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164]]};}
+      ["kalos",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164]],"cxRuns":{"144":[0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],"145":[0,53,1,279,1,279,44,300,44,300,44,300,44,300,44,300,44,300,0,53,1,279,1,279,44,300,44,300,44,300,44,300,44,300,44,300],"146":[0,168,1,202,1,202,53,300,53,300,53,300,53,300,53,300,53,300,0,172,1,211,1,211,53,300,53,300,53,300,53,300,53,300,53,300],"150":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"151":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"243":[0,5,1,180,7,205,45,238,45,238,72,300,72,300,72,300,72,300,0,4,1,179,7,200,45,236,45,236,72,300,72,300,72,300,72,300],"244":[0,2,0,2,0,2,3,252,3,252,3,252,73,297,73,297,73,297,0,2,0,2,0,2,3,241,3,241,14,274,15,288,15,288,15,288],"245":[0,0,1,2,7,173,11,220,46,268,46,268,74,253,74,253,13,298,0,0,1,5,7,178,11,224,46,269,46,269,46,269,46,269,13,297],"249":[0,273,1,290,1,290,57,298,57,298,57,298,57,298,57,298,57,298,0,281,1,295,1,295,1,295,1,295,1,295,1,295,1,295,1,295],"250":[0,12,0,12,0,12,3,228,54,227,14,253,14,253,55,278,56,288,0,12,0,12,0,12,3,229,54,227,14,256,14,256,55,278,56,288],"251":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"377":[0,0,1,13,7,233,7,233,31,288,31,288,31,288,31,288,31,288,0,0,1,13,7,234,7,234,31,288,31,288,31,288,31,288,31,288],"378":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"379":[0,279,0,279,10,285,10,285,58,291,58,291,58,291,58,291,58,291,0,279,0,279,10,285,10,285,58,291,58,291,58,291,58,291,58,291],"380":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"381":[0,293,0,293,0,293,2,287,2,287,2,287,2,287,2,287,2,287,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297],"382":[0,0,1,0,7,41,45,71,12,105,39,106,39,106,39,106,13,167,0,0,1,0,7,42,45,71,12,105,39,106,39,106,39,106,13,167],"383":[0,40,1,207,7,295,45,289,45,289,45,289,45,289,45,289,45,289,0,43,1,211,7,295,45,289,45,289,45,289,45,289,45,289,45,289],"384":[0,6,1,260,1,260,44,276,71,295,71,295,71,295,71,295,71,295,0,10,1,261,1,261,44,276,86,292,86,292,86,292,86,292,86,292],"385":[0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289],"386":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"480":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"481":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"482":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"483":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"484":[0,226,1,266,10,271,11,290,11,290,11,290,11,290,11,290,11,290,0,226,1,266,10,271,11,290,11,290,11,290,11,290,11,290,11,290],"485":[0,0,0,0,0,0,3,1,3,1,59,189,15,264,60,299,60,299,0,0,0,0,0,0,3,1,3,1,59,189,15,264,60,299,60,299],"486":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"487":[0,239,1,297,1,297,1,297,1,297,1,297,1,297,1,297,1,297,0,215,1,296,1,296,1,296,1,296,1,296,1,296,1,296,1,296],"488":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"491":[0,5,0,5,0,5,0,5,0,5,0,5,0,5,0,5,70,25,0,5,0,5,0,5,0,5,0,5,0,5,0,5,0,5,70,25],"492":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],"494":[0,262,0,262,0,262,2,293,2,293,2,293,2,293,2,293,2,293,0,286,0,286,0,286,3,300,3,300,3,300,3,300,3,300,3,300],"638":[0,271,0,271,10,285,10,285,10,285,10,285,10,285,10,285,10,285,0,271,0,271,10,285,10,285,10,285,10,285,10,285,10,285,10,285],"639":[0,2,1,37,7,268,7,268,16,285,61,292,61,292,61,292,61,292,0,3,1,39,7,268,7,268,16,285,61,292,61,292,61,292,61,292],"640":[0,235,0,235,10,300,10,300,10,300,10,300,10,300,10,300,10,300,0,235,0,235,10,300,10,300,10,300,10,300,10,300,10,300,10,300],"641":[0,274,0,274,0,274,53,298,53,298,53,298,53,298,53,298,53,298,0,278,1,272,1,272,2,300,2,300,2,300,2,300,2,300,2,300],"642":[0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],"643":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],"644":[0,157,1,278,1,278,1,278,1,278,1,278,1,278,1,278,1,278,0,157,1,278,1,278,1,278,1,278,1,278,1,278,1,278,1,278],"645":[0,0,1,166,7,234,7,234,46,252,30,229,30,229,30,229,30,229,0,0,1,166,7,234,7,234,46,252,30,229,30,229,30,229,30,229],"646":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"647":[0,0,0,0,10,49,17,32,62,117,23,180,24,187,24,187,64,202,0,0,0,0,10,50,17,33,62,120,23,180,24,187,24,187,64,202],"648":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"649":[0,39,0,39,10,69,47,75,62,107,19,172,63,296,63,296,63,296,0,36,0,36,10,69,47,75,62,107,19,173,63,296,63,296,63,296],"716":[0,11,0,11,10,201,10,201,65,276,65,276,65,276,65,276,65,276,0,11,0,11,10,201,10,201,65,276,65,276,65,276,65,276,65,276],"717":[0,12,1,33,1,33,29,104,66,139,66,139,66,139,66,139,67,225,0,12,1,33,1,33,29,104,66,139,66,139,66,139,66,139,67,225],"718":[0,0,1,0,7,7,7,7,7,7,26,19,26,19,26,19,26,19,0,0,1,0,7,5,11,9,11,9,26,19,26,19,26,19,26,19],"719":[0,0,0,0,7,0,7,0,31,0,31,0,31,0,33,0,33,0,0,0,0,0,7,0,7,0,31,0,31,0,31,0,33,0,33,0],"720":[0,1,0,1,0,1,34,2,35,17,35,17,35,17,35,17,68,113,0,2,0,2,0,2,2,2,38,19,38,19,38,19,38,19,68,123],"721":[0,0,1,0,7,0,11,0,9,0,39,0,39,0,40,3,69,3,0,0,1,0,7,0,11,0,28,0,39,0,39,0,40,3,69,3],"38601":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"38602":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"38603":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"48701":[0,246,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299,0,234,1,298,1,298,1,298,1,298,1,298,1,298,1,298,1,298],"49201":[0,258,0,258,10,299,10,299,10,299,10,299,10,299,10,299,10,299,0,258,0,258,10,299,10,299,10,299,10,299,10,299,10,299,10,299],"64101":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],"64201":[0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],"64501":[0,0,1,196,7,232,8,239,8,239,8,239,27,257,27,257,27,257,0,0,1,198,7,232,8,239,8,239,26,250,27,257,27,257,27,257],"64601":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"64602":[0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278],"64801":[0,159,0,159,10,289,10,289,10,289,10,289,10,289,10,289,10,289,0,159,0,159,10,289,10,289,10,289,10,289,10,289,10,289,10,289],"71501":[0,7,0,7,10,16,10,16,48,68,48,68,75,170,75,170,75,170,0,8,0,8,10,16,10,16,48,74,48,74,49,190,49,190,49,190],"71502":[0,280,0,280,0,280,0,280,76,300,76,300,76,300,76,300,76,300,0,286,0,286,0,286,2,276,76,300,76,300,76,300,76,300,76,300],"72001":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73801":[0,74,1,156,1,156,57,135,77,235,78,282,78,282,78,282,79,267,0,112,1,194,1,194,1,194,77,265,78,289,78,289,78,289,79,276],"73811":[0,99,1,150,1,150,57,145,77,245,80,269,80,269,80,269,79,277,0,127,1,189,1,189,1,189,87,269,80,286,80,286,80,286,80,286],"73821":[0,0,1,0,7,0,7,0,12,1,12,1,12,1,12,1,12,1,0,0,1,0,7,0,7,0,12,1,12,1,12,1,12,1,12,1],"73831":[0,0,1,0,7,0,7,0,7,0,84,0,84,0,85,22,85,22,0,0,1,0,7,0,7,0,7,0,84,0,84,0,85,22,85,22],"73841":[0,0,1,170,1,170,44,216,66,281,81,272,81,272,81,272,81,272,0,0,1,172,1,172,44,219,66,279,81,273,81,273,81,273,81,273],"77191":[0,0,0,0,7,0,7,0,82,2,82,2,82,2,83,12,83,12,0,0,0,0,7,0,7,0,82,2,82,2,82,2,83,12,83,12]},"cxTrials":8462916,"cxScores":{"1":-0.95,"2":5.9,"3":18.97,"4":-12.93,"5":-11.35,"6":1.64,"7":-12.22,"8":-9.52,"9":-1.85,"10":-12.91,"11":-14.18,"12":5.93,"13":-12.82,"14":-13.36,"15":-7.84,"16":-11.68,"17":-11.03,"18":-6.61,"19":-12.11,"20":-11.43,"21":-10.88,"22":-7.83,"23":-4.85,"24":5.57,"25":-11.22,"26":-4.89,"27":-10.06,"28":-6.88,"29":-7.76,"30":-3.66,"31":11.51,"32":-7.02,"33":-3.98,"34":8.79,"35":-5.42,"36":6.97,"37":-6.1,"38":8.74,"39":-5.92,"40":2.6,"41":-8.27,"42":0.95,"43":-2.94,"44":1.61,"45":11.88,"46":-5.32,"47":1.36,"48":-3.22,"49":5.16,"50":-12.43,"51":-9.98,"52":-13.87,"53":-12.35,"54":-11.42,"55":-7.42,"56":-10.2,"57":-5.62,"58":-9.89,"59":4.43,"60":-6.46,"61":-2.76,"62":13.5,"63":-11.18,"64":-8.55,"65":-5.36,"66":-8.88,"67":-4.54,"68":3.41,"69":-10.05,"70":-9.12,"71":-4.2,"72":-6.18,"73":8.49,"74":-8,"75":-3.7,"76":6.36,"77":-9.24,"78":-5.44,"79":-11.53,"80":6.62,"81":-6.56,"82":1.69,"83":-7.74,"84":-9.63,"85":-5.02,"86":-11.74,"87":-1.75,"88":0.12,"89":20.01,"90":-9.62,"91":0.1,"92":-5.19,"93":-0.21,"94":7.35,"95":-11.03,"96":-1.75,"97":13.65,"98":-10.1,"99":-6.43,"100":-16.2,"101":-13.15,"102":-0.17,"103":21.03,"104":-11.9,"105":-7.45,"106":-3.75,"107":-2.93,"108":-6.77,"109":-4.25,"110":7.54,"111":-4.14,"112":9,"113":-1.47,"114":3.37,"115":-4.59,"116":-10.42,"117":-8.48,"118":-9.01,"119":-3.16,"120":-9.03,"121":2.95,"122":-5.83,"123":-6.18,"124":11.35,"125":-8.35,"126":-0.4,"127":-5.02,"128":-7.69,"129":-13.33,"130":8.2,"131":15.1,"132":-4.74,"133":-11.61,"134":1.9,"135":-6.23,"136":3.37,"137":-10.96,"138":-8.11,"139":-1.12,"140":-8.03,"141":0.42,"142":5.8,"143":10.74,"144":10.12,"145":5.86,"146":8.33,"147":-11.15,"148":-8.93,"149":8.45,"150":16.32,"151":-1.01,"152":-5.87,"153":-1.76,"154":8.21,"155":-12.33,"156":-10.47,"157":-0.8,"158":-10.9,"159":-8.89,"160":0.76,"161":-12.42,"162":-12.45,"163":-5.53,"164":6.57,"165":-10.08,"166":-9.07,"167":-11.01,"168":-7.66,"169":5.2,"170":-7.07,"171":4.75,"172":-12.32,"173":-8.09,"174":-8.7,"175":-9.52,"176":-4.04,"177":-9.86,"178":-3.85,"179":-9.87,"180":-6.03,"181":7.73,"182":11.56,"183":-13.28,"184":-3.82,"185":4.68,"186":10.64,"187":-7.13,"188":-2.91,"189":0.63,"190":-13.2,"191":-11.93,"192":-6.29,"193":-3.62,"194":-7.55,"195":9.41,"196":-5.75,"197":7.14,"198":-7.31,"199":7.55,"200":-5.82,"201":-14.52,"202":-14.12,"203":-9.25,"204":-12.06,"205":-1.43,"206":-9.45,"207":-9.15,"208":4.33,"209":-8.93,"210":-0.45,"211":5.81,"212":7.86,"213":-16.34,"214":4.59,"215":-2.35,"216":-10.91,"217":-1.4,"218":-11.11,"219":-1.71,"220":-10.96,"221":-2.58,"222":-4.54,"223":-11.13,"224":-2.01,"225":-9.44,"226":5.95,"227":-2.22,"228":-9.15,"229":-1.14,"230":3.33,"231":-11.68,"232":-0.3,"233":-6.11,"234":-1.09,"235":-16.57,"236":-12.9,"237":-4.75,"238":-3.51,"239":-14.16,"240":-8.48,"241":-9.15,"242":3.37,"243":-1.29,"244":21.03,"245":7.8,"246":-8.62,"247":-4.31,"248":20.6,"249":19.02,"250":37.92,"251":6.21,"252":-12.24,"253":-11.16,"254":-5.79,"255":-11.69,"256":-6.35,"257":1.76,"258":-9.13,"259":-2.39,"260":11.56,"261":-11.11,"262":-6.54,"263":-13.89,"264":-13.39,"265":-13.18,"266":-13.61,"267":-9.84,"268":-13.61,"269":-3.17,"270":-11.82,"271":-10.14,"272":-3.42,"273":-12.7,"274":-8.54,"275":-0.66,"276":-12.17,"277":-10.53,"278":-8.71,"279":0.82,"280":-7.39,"281":-4.6,"282":17.94,"283":-11.59,"284":-2.62,"285":-3.53,"286":8.34,"287":-12.58,"288":-12.13,"289":10.51,"290":-11.92,"291":-10.71,"292":-9.27,"293":-10.28,"294":-9.46,"295":-2.4,"296":-10.07,"297":2.54,"298":-13.72,"299":-10.7,"300":-8.45,"301":-3.43,"302":-0.47,"303":-4.85,"304":-8.29,"305":-2.09,"306":5.51,"307":-12.74,"308":-10.64,"309":-13.45,"310":-9.74,"311":-11.5,"312":-11.89,"313":-6.17,"314":-13.4,"315":0.46,"316":-4.32,"317":12.64,"318":-9.66,"319":-4.48,"320":-8.14,"321":-0.58,"322":-10.1,"323":1.36,"324":-4.69,"325":-8.09,"326":-0.54,"327":-5.15,"328":-8.27,"329":-7.3,"330":2.82,"331":-9.02,"332":0.82,"333":-6.47,"334":11.43,"335":-7.24,"336":-4.1,"337":10.55,"338":12.48,"339":-11.64,"340":-2.17,"341":-10.27,"342":-1.39,"343":-13.23,"344":-4.08,"345":-6.13,"346":4.84,"347":-9.75,"348":3.63,"349":-14.07,"350":-1.92,"351":-10.54,"352":-8.66,"353":-7.75,"354":2.89,"355":-4.15,"356":10.31,"357":-3.68,"358":-7.87,"359":-2.73,"360":-16.33,"361":-10.54,"362":-3.33,"363":-8.97,"364":-4.14,"365":7.07,"366":-12.16,"367":-4.92,"368":-4.32,"369":9.17,"370":-10.1,"371":-10.49,"372":-7,"373":6.64,"374":-12.59,"375":-4.75,"376":13.98,"377":7.61,"378":14.84,"379":5.28,"380":9.3,"381":10.69,"382":28.36,"383":13.8,"384":17.07,"385":16.78,"386":-3.63,"387":-12.71,"388":-9.66,"389":2.78,"390":-12.59,"391":-8.6,"392":-1.42,"393":-11.74,"394":-9.54,"395":6.99,"396":-11.25,"397":-11.53,"398":-4.58,"399":-12.75,"400":-9.53,"401":-13.62,"402":-4.13,"403":-12.06,"404":-11.11,"405":-2.79,"406":-10.4,"407":7.53,"408":-1.61,"409":14.07,"410":-9.72,"411":0.03,"412":-14.26,"413":-6.61,"414":-3.32,"415":-13.7,"416":9.93,"417":-10.84,"418":-11.83,"419":-6.87,"420":-11.58,"421":-10.33,"422":-12.17,"423":1.25,"424":-9.54,"425":-12.63,"426":-6.49,"427":-12.66,"428":-10.25,"429":-2.05,"430":2.83,"431":-7,"432":-4.27,"433":-11.78,"434":0.11,"435":19.13,"436":2.79,"437":20.52,"438":-8.02,"439":-11.12,"440":-9.88,"441":-4.12,"442":16.97,"443":-9.91,"444":-6.98,"445":9.36,"446":-7.08,"447":-10.69,"448":0.62,"449":-10.53,"450":2.49,"451":-6,"452":11.98,"453":-4.57,"454":6.68,"455":-6.84,"456":-13.36,"457":-11.14,"458":-6.28,"459":-7.34,"460":2,"461":6.65,"462":12.8,"463":3.35,"464":15.39,"465":11.19,"466":-3.67,"467":4.3,"468":6.14,"469":3.8,"470":-5.13,"471":8.37,"472":-3.04,"473":3.19,"474":-7.18,"475":12.59,"476":7.49,"477":17.77,"478":7.02,"479":-5.32,"480":-5.49,"481":-3.13,"482":-6.93,"483":32.82,"484":25.24,"485":20.8,"486":23.42,"487":27.7,"488":-0.69,"489":-3.58,"490":6.91,"491":12.02,"492":6.06,"493":6.06,"494":18.35,"495":-13.08,"496":-12.85,"497":-9.55,"498":-8.79,"499":-1.53,"500":8.73,"501":-11.01,"502":-9.71,"503":-3.28,"504":-8.88,"505":-5.83,"506":-12.93,"507":-11.83,"508":-7.61,"509":-11.53,"510":-7.94,"511":-12.02,"512":-8.67,"513":-13.11,"514":-7.7,"515":-13.09,"516":-9.23,"517":-3.96,"518":15.33,"519":-10.81,"520":-9.51,"521":-3.43,"522":-13.1,"523":-8.82,"524":-9.16,"525":-4.7,"526":8.11,"527":-12.91,"528":-11.48,"529":-10.63,"530":7.98,"531":-10.73,"532":-8.33,"533":-3.71,"534":4.73,"535":-9.48,"536":-7.13,"537":3.91,"538":-1.9,"539":-3.7,"540":-11.51,"541":-11.06,"542":-6.42,"543":-8.29,"544":-4.09,"545":2.69,"546":-5.7,"547":5.97,"548":-4.88,"549":6.32,"550":-5.25,"551":-9.05,"552":-7.63,"553":5.85,"554":-7.46,"555":2.41,"556":-6.05,"557":-10.1,"558":-0.12,"559":-2.66,"560":10.13,"561":7.35,"562":-8.26,"563":5.85,"564":-5.84,"565":2.98,"566":-6.37,"567":2.35,"568":-3.32,"569":11.39,"570":-10.91,"571":-6.71,"572":-8.25,"573":-1.98,"574":-5.86,"575":-0.91,"576":8.88,"577":-10.01,"578":-7.11,"579":1.71,"580":-11.48,"581":-4.81,"582":-9.29,"583":-6.79,"584":2.86,"585":-11.76,"586":-6.44,"587":-12.9,"588":-10.17,"589":19.86,"590":-1.9,"591":12.56,"592":-8.1,"593":5.02,"594":-9.49,"595":-11.76,"596":-8.32,"597":-11.43,"598":7.45,"599":-11.65,"600":-4.97,"601":-2.42,"602":-14.34,"603":-7.98,"604":0.1,"605":-12.21,"606":-2.4,"607":-2.28,"608":1.38,"609":17.4,"610":-9.45,"611":-6.68,"612":2.12,"613":-9.69,"614":4.63,"615":5.16,"616":-14,"617":-2.09,"618":0.99,"619":-9.04,"620":-3.74,"621":3.34,"622":-7.43,"623":9.56,"624":-6.73,"625":8.01,"626":1.86,"627":-9.9,"628":0.43,"629":-8.95,"630":0.7,"631":-4.48,"632":-3.62,"633":-9.41,"634":-4.64,"635":10.22,"636":-7.79,"637":8.28,"638":0.31,"639":9.61,"640":0.97,"641":-0.14,"642":0.06,"643":31.48,"644":24.69,"645":8.64,"646":19.27,"647":9.22,"648":18.2,"649":10.55,"650":-11.63,"651":-10.05,"652":1.12,"653":-7.8,"654":-2.58,"655":17.51,"656":-12.62,"657":-11.72,"658":-2.17,"659":-13.23,"660":-11.37,"661":-11.96,"662":-8.66,"663":-4.12,"664":-13.65,"665":-13.52,"666":-5.28,"667":-11.89,"668":-5.13,"669":-11.19,"670":-9.92,"671":1.58,"672":-10.79,"673":-1,"674":-8.14,"675":9.34,"676":-13.11,"677":-14.42,"678":-13.31,"679":-7.34,"680":1.25,"681":-0.4,"682":-5.21,"683":4.43,"684":-12.13,"685":-7.38,"686":-4,"687":14.24,"688":-9.57,"689":3.9,"690":-1.54,"691":11.93,"692":-11.91,"693":0.94,"694":-13.21,"695":-7.63,"696":-4.88,"697":9.8,"698":-6.11,"699":6.46,"700":1.02,"701":-2.49,"702":-8.04,"703":-2.39,"704":-11.29,"705":-6.74,"706":5.52,"707":-1.09,"708":-3.1,"709":13.79,"710":-9.08,"711":0.17,"712":-10.19,"713":-1.22,"714":-10.22,"715":3.11,"716":19.94,"717":26.01,"718":5.2,"719":13.77,"720":11.1,"721":11.23,"17201":-12.32,"20101":-14.52,"20102":-14.52,"20103":-14.52,"20104":-14.52,"20105":-14.52,"20106":-14.52,"20107":-14.52,"20108":-14.52,"20109":-14.52,"20110":-14.52,"20111":-14.52,"20112":-14.52,"20113":-14.52,"20114":-14.52,"20115":-14.52,"20116":-14.52,"20117":-14.52,"20118":-14.52,"20119":-14.52,"20120":-14.52,"20121":-14.52,"20122":-14.52,"20123":-14.52,"20124":-14.52,"20125":-14.52,"20126":-14.52,"20127":-14.52,"35101":-6.56,"35102":-7.48,"35103":-6.24,"38601":-6.06,"38602":-2.83,"38603":-6.64,"41201":-14.26,"41202":-14.26,"41301":-11.22,"41302":-4.88,"42101":-10.44,"42201":-12.17,"42301":1.28,"47901":3.59,"47902":2.47,"47903":4.05,"47904":-1.08,"47905":-1.34,"48701":28.64,"49201":2.71,"49301":12.91,"49302":12.92,"49303":7.3,"49304":13.81,"49305":16.16,"49306":6.09,"49307":8.38,"49308":10.94,"49309":9.99,"49310":11.37,"49311":13.53,"49312":15.85,"49313":17.77,"49314":11.69,"49315":17.89,"49316":18.55,"52101":-3.57,"55001":-5.25,"55501":21.67,"58501":-11.76,"58502":-11.76,"58503":-11.76,"58601":-6.48,"58602":-6.48,"58603":-6.48,"59201":-8.1,"59301":4.79,"64101":-1.22,"64201":1.67,"64501":12.11,"64601":29.04,"64602":35.82,"64801":9.68,"64901":11.87,"64902":10.42,"64903":12.99,"64904":17.08,"66601":-4.67,"66602":-4.67,"66603":-4.67,"66604":-4.67,"66605":-4.67,"66606":-4.67,"66607":-4.67,"66608":-4.67,"66609":-4.67,"66610":-4.67,"66611":-4.67,"66612":-4.67,"66613":-4.67,"66614":-4.67,"66615":-4.67,"66616":-4.67,"66617":-4.67,"66618":-4.67,"66619":-4.67,"66801":-5.06,"66901":-11.19,"66902":-11.19,"66903":-11.19,"66904":-11.19,"67001":-9.92,"67002":-9.92,"67003":-9.92,"67004":-9.92,"67101":1.53,"67102":1.53,"67103":1.53,"67104":1.53,"67601":-13.11,"67602":-13.11,"67603":-13.11,"67604":-13.11,"67605":-13.11,"67606":-13.11,"67607":-13.11,"67608":-13.11,"67609":-13.11,"67801":-13.31,"68101":2.73,"70031":28.18,"70061":12.21,"70062":14.54,"70091":8.28,"70151":-1.7,"70181":1.18,"70651":1.72,"70801":16.16,"70941":16.22,"71001":-9.72,"71002":-9.22,"71003":-9.27,"71101":-1.36,"71102":1.89,"71103":5.58,"71151":7.41,"71271":7.44,"71301":27.11,"71421":15.57,"71501":21.93,"71502":23.94,"71811":22.48,"72001":12.64,"72081":21.66,"72121":18.21,"72141":20.1,"72291":10.45,"72481":31.56,"72541":4.69,"72571":10.25,"72601":22.81,"72821":24.54,"73021":10.77,"73031":5.62,"73061":14.06,"73081":-5.51,"73101":-3.14,"73191":3.29,"73231":15.02,"73341":24.67,"73541":13.98,"73591":0.98,"73621":3.3,"73731":13.91,"73761":21.46,"73801":23.24,"73811":21.84,"73821":37.46,"73831":27.51,"73841":26.33,"74281":2.71,"74451":22.34,"74481":6.91,"74601":17.08,"74751":18,"75311":1.8,"77191":20.1,"90025":-14.06,"90225":-14.06}};}
 
-  // 0.6.231 / 0.6.232 共用数值表。仅物种名、属性、战斗参数与升级条件，无存档和远程依赖。
+  // 0.6.231 – 0.6.233 共用数值表。仅物种名、属性、战斗参数与升级条件，无存档和远程依赖。
   function readEliteData() { return {
     open: "Forêt",
     apart: [[643,[64602]],[644,[64601]]],
@@ -11794,24 +10269,20 @@
       "techno-blast-electric":679,
       "techno-blast-fire":680,
       "techno-blast-ice":681
+    },
+    chroma: {
+      "boost":0.1,
+      "catch":0.01,
+      "knobs":{"144":[4.9799999999999995,1.4],"145":[4.86,1.1025],"146":[4.800000000000001,1.01],"150":[5.1,0.6],"151":[5.1,1],"243":[5.1,1.5],"244":[4.896000000000001,1],"245":[4.08,0.97],"249":[3.0240000000000005,1],"250":[4.896000000000001,1.43],"251":[4.800000000000001,1.5],"377":[5.64,0.9593999999999999],"378":[7.02,0.902],"379":[6.675,1.1481000000000001],"380":[4.368,0.98],"381":[4.5756,0.93],"382":[3.696,0.75],"383":[3.12,0.93],"384":[3.9840000000000004,0.93],"385":[5.376000000000001,1.067],"386":[11.64,0.8755],"480":[3.5639999999999996,2.6],"481":[3.8249999999999997,2.04],"482":[5.776799999999999,1.41],"483":[2.7144,0.5],"484":[2.4179999999999997,0.66],"485":[5.932799999999999,0.8],"486":[1.9224,0.9434],"487":[1.2696,1.314],"488":[3.8880000000000003,1.4849999999999999],"491":[4.9799999999999995,1.59],"492":[4.947,2.43],"494":[3.7439999999999998,0.97],"638":[4.2336,1.837],"639":[6.693,0.6789999999999999],"640":[8.9178,1.513],"641":[5.635800000000001,0.9858000000000001],"642":[5.1,0.9974999999999999],"643":[3.1319999999999997,0.5509999999999999],"644":[3.6431999999999998,0.684],"645":[4.6968,1.2285],"646":[3.1152,0.8184],"647":[4.1579999999999995,1.3860000000000001],"648":[4.131,1.33],"649":[5.136,2.16],"716":[6,0.97],"717":[6,0.76],"718":[6,1.64],"719":[6,2.18],"720":[11.34,1.69],"721":[6,0.95],"38601":[8.16,2.4856000000000003],"38602":[3.54,2.04],"38603":[6.101999999999999,1.51],"48701":[1.488,1.1130000000000002],"49201":[4.800000000000001,2.058],"64101":[5.3856,1.0234999999999999],"64201":[4.896000000000001,1],"64501":[6.6528,0.7848],"64601":[3.2039999999999997,0.6408],"64602":[2.7,0.5760000000000001],"64801":[4.3296,1.46],"71501":[3.5999999999999996,0.95],"71502":[4.5,0.75],"72001":[6,1],"73801":[4.5,0.83],"73811":[4.5,0.87],"73821":[4.5,0.71],"73831":[4.5,0.79],"73841":[4.5,0.68],"77191":[6,1.68]}
     }
   }; }
 
-  try { loadCfg(); } catch (error) { console.warn('[Mega] 无法加载偏好',error); }
+  try { loadCfg(); } catch { /* 使用默认显示偏好。 */ }
   const launcherStyle = document.createElement('style');
   launcherStyle.textContent = launcherCSS;
   document.head.append(launcherStyle);
-  window.addEventListener('pagehide', releaseControl);
   window.addEventListener('resize',applyBox);
-  window.addEventListener('storage',function (event) {
-    if (JOURNAL.owner && event.key === LOG_PREFIX + JOURNAL.owner && !hasControl(Date.now())) {
-      loadJournal(JOURNAL.owner,true);
-      showJournal();
-    }
-  });
-  document.addEventListener('pointerdown', noticeManualInput, true);
-  document.addEventListener('keydown', noticeManualInput, true);
-
+  document.addEventListener('visibilitychange',tick);
   window.PCG_MEGA = {
     VERSION,
     state() {
@@ -11822,20 +10293,12 @@
     },
     compatibility() {
       const c=clientState(bundlePath(),readSnapshot().save);
-      return {build:c.path?.split('.')[1]||'',mode:c.mode,prediction:c.prediction,auto:c.auto,elite:c.elite,changed:[...(c.changed||[])]};
+      return {build:c.path?.split('.')[1]||'',mode:c.mode,prediction:c.prediction,elite:c.elite,changed:[...(c.changed||[])]};
     },
     refresh() { clientFor(bundlePath(),true); render(true); return true; },
-    config(patch) {
-      if (patch) {
-        applyConfig(patch);
-        saveCfg(typeof patch.auto === 'boolean');
-        render();
-        updatePanel();
-      }
-      return CFG;
-    }
+    config() { return {...CFG,fold:{...CFG.fold}}; }
   };
+  mountPanel();
   fab();
-  if (CFG.hud) render();
-  window.__pcgMegaTimer = window.setInterval(updatePanel,2000);
+  window.setInterval(tick,2500);
 })();
