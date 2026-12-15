@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.18.0
+// @version      1.18.1
 // @description  只读查看 Mega 石收集进度。按存档试算普通与异色首领的胜率、配队和培养收益，支持全图鉴选材。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,14 +13,15 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.18.0';
+  const VERSION = '1.18.1';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
     '/bundle/app.221fb9ce33.js': 'v0.6.23',
     '/bundle/app.95e43dca13.js': 'v0.6.231',
     '/bundle/app.5718a4349b.js': 'v0.6.232',
-    '/bundle/app.b2c3cb2405.js': 'v0.6.233'
+    '/bundle/app.b2c3cb2405.js': 'v0.6.233',
+    '/bundle/app.0858e68d80.js': 'v0.6.246'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -263,8 +264,13 @@
     shared:'evolution forms world adventure game',
     elite:'save weather clock dex moves damage status levels night slots exp combat boss round rank candies accuracy gems zones megaRaid'
   };
+  // 整组匹配新保底逻辑，避免混用不同版本的颜色规则和概率配置。
+  const PITY_RULES = {
+    clock:'a3a6da9785d22944e7528733', drops:'957f2b2df6f1e3d031438dc6',
+    raids:'5ee1c94ceefccdb2366ae220', raidConfig:'98a9e4b3761bff29650f6123'
+  };
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>[
-    path,{path,label,mode:'known',prediction:true,elite:["95e43dca13","5718a4349b","b2c3cb2405"].includes(path.split('.')[1])}
+    path,{path,label,mode:'known',prediction:true,pity:path==='/bundle/app.0858e68d80.js',geodes:path==='/bundle/app.0858e68d80.js',elite:["95e43dca13","5718a4349b","b2c3cb2405"].includes(path.split('.')[1])}
   ]));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
   let pendingClient = null;
@@ -277,18 +283,24 @@
     if (!bytes.byteLength || bytes.byteLength>12582912 || !(await checksum(bytes)).startsWith(id))
       throw Error('构建文件不匹配');
     const code = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-    const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set();
+    const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set(), hashes = {};
     for (const name of Object.keys(CHECKSUMS)) {
       try {
         const text = parts[name];
-        if (!text || !CHECKSUMS[name].includes((await checksum(encoder.encode(canonical(text)))).slice(0,24))) bad.add(name);
+        hashes[name]=text && (await checksum(encoder.encode(canonical(text)))).slice(0,24);
+        if (!hashes[name] || !CHECKSUMS[name].includes(hashes[name])) bad.add(name);
       } catch { bad.add(name); }
     }
     const passes = key=>CHECK_GROUPS[key].split(' ').every(k=>CHECKSUMS[k] && !bad.has(k));
-    const prediction = passes('prediction');
+    const pity=Object.entries(PITY_RULES).every(([key,digest])=>hashes[key]===digest);
+    const prediction=CHECK_GROUPS.prediction.split(' ').every(k=>
+      (pity && Object.hasOwn(PITY_RULES,k)) || (CHECKSUMS[k] && !bad.has(k)));
+    const route246=pity && hashes.world==='40fc69a7802c99007743c2bb' &&
+      hashes.forms==='5b92aa8055b7fa1f77f2e820' && hashes.daily==='e11e8714b34494c16c7d9365';
+    const geodes=pity && !bad.has('gems') && hashes.rank==='9d1c3a6cdca9e9ac5b9a9dfa';
     const elite = passes('shared') && passes('elite');
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
-    return {label:version?'v'+version:id,mode:'checked',prediction,elite,changed:[...bad]};
+    return {label:version?'v'+version:id,mode:'checked',prediction,pity,geodes,route246,elite,changed:[...bad]};
   }
 
   async function probeClient(record) {
@@ -348,14 +360,16 @@
     if(c.mode==='failed')return feature==='elite'?'版本校验失败，已暂停试算。点刷新重试':'版本校验失败，已暂停。点刷新重试';
     if(c.mode==='unavailable')return '当前游戏构建尚未校验，已暂停预测与试算。请刷新游戏或更新脚本';
     if(c.problem)return c.problem;
+    if(feature==='elite'&&c.pity&&c.prediction)return '进化石已适配，精英战斗规则有变，试算暂时停用。';
     if(feature==='elite')return '精英规则未通过校验，已暂停试算，请更新脚本';
     return '预测规则未通过校验，已暂停预测，请更新脚本';
   }
   function routesOk(c){
-    return !c.changed?.some(x=>['encounters','routes','tiers','wildConfig','daily','berry','world','evolution','forms'].includes(x));
+    return !c.changed?.some(x=>['encounters','routes','tiers','wildConfig','berry','evolution'].includes(x) ||
+      (!c.route246 && ['daily','world','forms'].includes(x)));
   }
   function checkSummary(c) {
-    if (c.mode!=='checked') return '';
+    if (c.mode!=='checked' && !(c.mode==='known' && c.pity && !c.elite)) return '';
     const list=[['prediction','预测'],['elite','精英']];
     return list.map(([k,title])=>title+(c[k]?'✓':'暂停')).join(' · ');
   }
@@ -435,7 +449,7 @@
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
-  // 以下为 0.6.23 / 0.6.231 / 0.6.232 客户端的章节、路段、图鉴编号和判定条件。
+  // 以下为 截至 0.6.246 已核实的的章节、路段、图鉴编号和判定条件。
 
   const CHAPTERS = [
     {"ch":4,"key":"slowbronite","name":"呆壳兽进化石","where":"关都 · 粉红徽章 · 12-13号道路","when":"rain"},
@@ -487,7 +501,7 @@
     {"kind":"random","key":"aerodactylite","name":"化石翼龙进化石","src":"至尊晶洞 · 掉石池 10%"},
     {"kind":"random","key":"steelixite","name":"大钢蛇进化石","src":"至尊晶洞 · 掉石池 10%"},
     {"kind":"random","key":"sablenite","name":"勾魂眼进化石","src":"至尊晶洞 · 掉石池 10%"},
-    {"kind":"random","key":"alakazite","name":"胡地进化石","src":"天空玩法的随机奖励"}
+    {"kind":"random","key":"alakazite","name":"胡地进化石","src":"游戏城 · 推币机"}
   ];
 
   var SPOT_CHAPTER = { gengarite:4, ampharosite:19, medichamite:38, cameruptite:34, banettite:38, galladite:51 };
@@ -583,31 +597,61 @@
     return (normal ? 0 : STANDARD) | (shiny ? 0 : SPARKLE);
   }
 
-  function scanChapter(raid, wins, sample, ordinary, rare) {
+  // 新版保底按颜色分别累积。旧存档缺少记录时，初值跟随客户端的迁移规则。
+  function readStreak(table,key,fallback) {
+    if (table === undefined) return fallback;
+    if (!table || typeof table !== 'object' || Array.isArray(table)) return null;
+    return Object.hasOwn(table,key) ? countValue(table[key]) : fallback;
+  }
+
+  function raidStreak(mega,key,wins) {
+    const table=mega.dry;
+    if (table !== undefined && (!table || typeof table!=='object' || Array.isArray(table))) return null;
+    const prior=table?.[key];
+    if (prior===undefined) return [wins,Math.floor(wins*.1)];
+    const n=readStreak(prior,'n',null), s=readStreak(prior,'s',null);
+    return n===null || s===null ? null : [n,s];
+  }
+
+  function boostedRate(base,misses,limit,step) {
+    return Math.min(1,base+Math.max(0,misses+1-limit)*step);
+  }
+
+  function scanChapter(raid, wins, sample, ordinary, rare, streak=null) {
     const result = {};
     let needed = missingColors(ordinary || raid.shiny, rare);
-    const chance = raid.gem ?? 0.03;
-    for (let delta = 1; needed && delta <= CAP; ++delta) {
-      const beat = wins + delta;
-      if (sample("mraid",raid.key,beat-1,1) < chance) {
-        const color = raid.shiny || sample("mraid",raid.key,beat-1,0) < 0.1 ? SPARKLE : STANDARD;
-        if (needed & color) {
-          result[color === STANDARD ? "n" : "s"] = beat;
-          needed ^= color;
-        }
+    const misses=streak?.slice();
+    for (let delta=1; needed && delta<=CAP; ++delta) {
+      const index=wins+delta-1;
+      const shiny=!!raid.shiny || (!!misses && !(needed & STANDARD)) || sample('mraid',raid.key,index,0)<.1;
+      const color=shiny ? SPARKLE : STANDARD;
+      if (!(needed & color)) continue;
+      const channel=shiny ? 1 : 0;
+      const rate=raid.gem ?? (misses ? boostedRate(.03,misses[channel],shiny?5:30,.01) : .03);
+      if (sample('mraid',raid.key,index,1)<rate) {
+        result[shiny?'s':'n']=index+1;
+        needed ^= color;
+      } else if (misses) {
+        misses[channel]++;
       }
     }
     return result;
   }
 
   // 喷火龙 X 和 Y 共用一条计数序列。某颗集齐后，从下一次抽选起排除它。
-  function projectPool(source, tag, start, sample, pool, rate) {
+  function projectPool(source, tag, start, sample, pool, rate, misses=null) {
     const drops = {};
     let remaining = pool.filter(item => item.need);
     const stop = start + CAP;
     const split = source === "gem";
     for (let step = start; remaining.length && step < stop; ++step) {
-      if (sample(source,tag,step,0) >= rate) continue;
+      const chance=misses===null ? rate : boostedRate(rate,misses,30,.005);
+      if (sample(source,tag,step,0) >= chance) {
+        if (misses!==null) misses++;
+        continue;
+      }
+      // 隐藏点生成时就重置计数。第二种颜色的预测假设玩家按时拾取。
+      if (misses!==null) misses=0;
       const choice = remaining.length === 1 ? 0 : Math.trunc(remaining.length * sample(source,tag,step,1));
       const target = remaining[choice];
       const picked = target.need === (STANDARD | SPARKLE)
@@ -626,9 +670,31 @@
     return projectPool("gem",rule.tag,battles,sample,pool,rule.rate);
   }
 
-  function scanSpot({key}, attempts, sample, normal, shiny) {
+  function scanSpot({key}, attempts, sample, normal, shiny, misses=null) {
     const singleton = [{key, need:missingColors(normal,shiny)}];
-    return projectPool("spot",key,attempts,sample,singleton,0.01)[key] || {};
+    return projectPool("spot",key,attempts,sample,singleton,0.01,misses)[key] || {};
+  }
+
+  // 三颗石头共用至尊晶洞已开启数。池内只保留尚未集齐两种颜色的目标。
+  function addGeodeForecast(rows,save,seed) {
+    const keys=['aerodactylite','steelixite','sablenite'];
+    const group=keys.map(key=>rows.find(r=>r.key===key));
+    const opened=save.under?.opened;
+    const cnt=opened===undefined ? 0 : Array.isArray(opened) ? countValue(opened[4]??0) : null;
+    if (cnt===null || cnt>Number.MAX_SAFE_INTEGER-CAP) {
+      for(const row of group) row.line='至尊晶洞计数异常';
+      return;
+    }
+    const pool=group.map(r=>({key:r.key,need:missingColors(r.ownN,r.ownS)}));
+    const sample=(_source,_tag,index,column)=>hash(seed+'|geode4|'+index+'|'+(20+column));
+    const hits=projectPool('gem','geode4',cnt,sample,pool,.1);
+    for(const row of group) {
+      row.geode=true;
+      row.cnt=cnt;
+      setForecast(row,hits[row.key]||{},'','other');
+      row.line='普通 '+row.n+' · 闪光 '+row.s;
+      row.hint='已开 '+cnt+' 个至尊晶洞 · 三颗共用掉落池，已集齐的会移出。';
+    }
   }
 
   function clearedKalos(adv) {
@@ -687,7 +753,7 @@
   }
 
   function setForecast(row, hit, reason, kind) {
-    var units = { ch: '场团战胜利', wild: '场有效战斗', spot: '次有效判定' };
+    var units = { ch: '场团战胜利', wild: '场有效战斗', spot: '次有效判定', other: '个至尊晶洞' };
     function label(target, owned, pending, override) {
       if (owned) return '已拥有';
       if (pending === true) return '已生成，待拾取';
@@ -707,7 +773,7 @@
   }
 
   function milestoneProgress(save, available, blocked, flags) {
-    const sources = [available, save.pension?.mons, save.mktOut, [save.tradeIn,save.tradeOut]];
+    const sources = [available, save.pension?.mons, save.worldOuts, save.mktOut, [save.tradeIn,save.tradeOut]];
     for (const slot of Array.isArray(save.under?.slots) ? save.under.slots : []) sources.push(slot?.mons);
     const ranks = new Map();
     for (const group of sources) {
@@ -723,7 +789,7 @@
       }
     }
     const tower = save.tower;
-    const highest = countValue(tower?.top ?? tower?.best?.floor ?? tower?.prev?.floor) ?? 0;
+    const highest = Math.max(countValue(tower?.top) ?? 0,countValue(tower?.best?.floor) ?? 0);
     const hatched = save.mega?.au;
     return OTHERS.map(rule => {
       const {key,name,src,kind} = rule;
@@ -748,6 +814,7 @@
           row.line = '最高 ' + highest + ' 层 · 普通需 165 层，闪光需 200 层';
           break;
         default:
+          if(key==='alakazite')row.hint='把落在台面上的胡地进化石推进中间托盘，两侧不计。';
           row.line = kind === 'owned' ? '孵出对应颜色后获得' : '按游戏掉落获取';
       }
       if (blocked) row.line = blocked;
@@ -775,12 +842,22 @@
       const {key,name,where,when} = rule;
       const cnt = counter(mega.r,key);
       const {ownN,ownS} = flags(key);
-      const why = invalid(cnt,'团战胜场') || (Number(adv.unlocked ?? -1) < rule.ch ? '对应章节尚未解锁' : '');
+      const pity=client.pity && rule.gem==null;
+      const streak=pity ? raidStreak(mega,key,cnt) : null;
+      const why = invalid(cnt,'团战胜场') || (pity&&!streak?'团战保底计数异常':'') || (Number(adv.unlocked ?? -1) < rule.ch ? '对应章节尚未解锁' : '');
       const active = !why && !(ownS && (ownN || rule.shiny));
       const slot = active ? raidWindow(key,hour) : null;
-      const forecast = active ? scanChapter(rule,cnt,sample,ownN,ownS) : {};
+      const forecast = active ? scanChapter(rule,cnt,sample,ownN,ownS,streak) : {};
+      let hint='';
+      if (active && streak) {
+        const shiny=ownN || sample('mraid',key,cnt,0)<.1;
+        const misses=streak[shiny?1:0];
+        const chance=boostedRate(.03,misses,shiny?5:30,.01);
+        hint=(ownN?'固定闪光首领':shiny?'下一战闪光首领':'下一战普通首领')+
+          (shiny&&ownS?' · 闪光已拥有，本场不会掉普通石':' · 掉率 '+Math.round(chance*100)+'% · 同色未掉 '+misses+' 场');
+      }
       return setForecast({
-        key,name,where,cnt,ownN,ownS,when:CH_W[when],
+        key,name,where,cnt,ownN,ownS,hint,when:CH_W[when],
         normalSource:rule.shiny ? '精练之塔剧情赠送' : '',
         raidAt:slot?.start ?? null,raidOpen:!!slot?.open,status:active ? raidStatus(rule,adv,slot) : ''
       },forecast,why,'ch');
@@ -808,7 +885,8 @@
       const {key,name,when,team} = rule;
       const {ownN,ownS} = flags(key);
       const cnt = counter(mega.q,key);
-      const why = invalid(cnt,'隐藏点判定');
+      const misses=client.pity ? readStreak(mega.qd,key,ownN||ownS?0:cnt) : null;
+      const why = invalid(cnt,'隐藏点判定') || (client.pity && misses===null?'隐藏点保底计数异常':'');
       const pending = client.prediction ? spotPending(mega,key) : null;
       const hints = [];
       if (pending != null) hints.push('返回指定路段拾取，当前隐藏点不会继续判定');
@@ -820,16 +898,20 @@
         const left = battlesToSpot(save,rule);
         if (left) hints.push('距可再次判定还需经历 ' + left + ' 场战斗');
       }
-      const forecast = why || pending != null ? {} : scanSpot(rule,cnt,sample,ownN,ownS);
+      const forecast = why || pending != null ? {} : scanSpot(rule,cnt,sample,ownN,ownS,misses);
+      const hint=!why && pending==null && misses!==null && !(ownN&&ownS)
+        ? '下次判定 '+(Math.round(boostedRate(.01,misses,30,.005)*1000)/10)+'% · 连续未出 '+misses+' 次' : '';
       return setForecast({
-        key,name,cnt,ownN,ownS,pending,where:placeLabel(rule.at),spotReady:!why,
+        key,name,cnt,ownN,ownS,pending,hint,where:placeLabel(rule.at),spotReady:!why,
         when:CH_W[when],team:team.map(pair=>pair[1]).join(' + '),status:hints.filter(Boolean).join(' · ')
       },forecast,pending == null ? why : '','spot');
     }
 
+    const other=milestoneProgress(save,mons,gate,flags);
+    if (!gate && client.geodes) addGeodeForecast(other,save,seed);
     return {
       progress:{unlocked,problem}, ch:CHAPTERS.map(chapter), wild:WILDS.flatMap(habitat),
-      spot:SPOTS.map(hidden), other:milestoneProgress(save,mons,gate,flags)
+      spot:SPOTS.map(hidden), other
     };
   }
 
@@ -1524,9 +1606,9 @@
     if (!(r.ownN && r.ownS)) {
       if (r.notice) short = '请核对掉落';
       else if (r.pending != null) short = '可以拾取';
-      else if (kind === 'other') short = r.src;
+      else if (kind === 'other' && !r.geode) short = r.src;
       else if (Number.isFinite(soon)) short = (r.remN <= r.remS ? '普通' : '闪光') +
-        '还差 ' + soon + (kind === 'spot' ? ' 次' : ' 场');
+        '还差 ' + soon + (r.geode ? ' 个至尊晶洞' : kind === 'spot' ? ' 次' : ' 场');
       else short = '查看条件';
       if (kind === 'ch' && r.raidAt != null) {
         timing = r.raidOpen ? RAID_TIME.format(r.raidAt + RAID_SLOT_MS) + ' 结束' :
@@ -1541,7 +1623,7 @@
       '<div class="rowdetail"' + (opened ? '' : ' hidden') + '>' +
       (own ? '<div class="mmeta">' + own + '</div>' : '') +
       (kind === 'other' && short === r.src ? '' : '<div class="mmeta">' + meta + '</div>') +
-      '<div class="mvals">' + (kind === 'other' ? '<span>'+r.line+'</span>' :
+      '<div class="mvals">' + (kind === 'other' && !r.geode ? '<span>'+r.line+'</span>' :
         ['普通','闪光'].map((color,index) => '<span class="'+(index ? soonS : soonN)+'">'+color+' '+
           (index ? r.s : r.n)+'</span>').join('')) + '</div>' +
       maps + status + notice + '</div></div>';
@@ -1653,8 +1735,9 @@
   var CACHE = { raw: null, bundle: '', scene: '', hour: null, rows: null, profile: '', notices: new Map() };
 
   function updateNotices(before, after) {
-    ['ch', 'wild', 'spot'].forEach(function (kind) {
+    ['ch', 'wild', 'spot', 'other'].forEach(function (kind) {
       after[kind].forEach(function (current, index) {
+        if(kind==='other'&&!current.geode)return;
         var last = before[kind][index];
         var missed = [];
         [[false, 'ownN', 'remN', '普通'], [true, 'ownS', 'remS', '闪光']].forEach(function (color) {
