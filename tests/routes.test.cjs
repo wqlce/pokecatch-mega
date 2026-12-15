@@ -43,7 +43,7 @@ test('相同目标按完整章节的有效战斗密度选择，当前路段的�
   s.adv.unlocked=31;
   assert.equal(at('').ch,31);
 });
-test('野外最快卡比较剩余场数和有效战斗密度，只推荐已解锁且现在能刷的目标',()=>{
+test('单刷比较剩余场数和有效战斗密度，只推荐已解锁且现在能刷的目标',()=>{
   const s=save(),before=JSON.stringify(s);
   const {fastest,wild}=plan(s,21);
   assert(fastest);
@@ -59,6 +59,87 @@ test('野外最快卡比较剩余场数和有效战斗密度，只推荐已解�
   delete s.mega.g.sceptilite;
   assert.equal(plan(s,21).fastest,null);
   assert.equal(plan(s,32).fastest.tag,'sceptilite');
+});
+
+function projected(s,hour,remaining,scene=null){
+  const now=+new Date(2026,11,15,hour),rows=api.buildRows(s,path249);
+  for(const row of [...rows.wild,...rows.spot]){
+    row.remN=remaining[row.key]??Infinity;
+    row.remS=Infinity;
+  }
+  api.adviseFarm(rows,s,api.displayPhase(now,scene),now,scene,client);
+  return rows;
+}
+function bring(s,...ids){
+  s.mons=ids.map(id=>({id,uid:'p'+id}));
+  s.team=s.mons.map(m=>m.uid);
+}
+test('两颗石头合计能超过单刷第一名，集齐一颗后重新排序',()=>{
+  const s=save();
+  const pair=projected(s,21,{mawilite:10,aggronite:15});
+  assert.equal(pair.fastest.farm.best.ch,42);
+  const [combo,single]=pair.chapters;
+  assert.equal(combo.ch,32);
+  assert.equal(combo.independent,2);
+  assert.equal(single.ch,42);
+  assert(combo.items.every(x=>x.gain<single.gain));
+  assert(combo.gain>single.gain);
+  assert.equal(combo.gain,combo.items.reduce((n,x)=>n+x.rate/x.need,0));
+  assert.match(combo.where,/拳头徽章 · 石之洞窟/);
+  assert.equal(projected(s,21,{mawilite:10}).chapters[0].ch,42);
+  assert.equal(projected(s,21,{mawilite:1,aggronite:150}).chapters[0].ch,42);
+  assert.equal(projected(s,21,{}).chapters.length,0);
+});
+test('喷火龙 X 和 Y 共用进度，不能把同一场战斗算两次',()=>{
+  const x=projected(save(),21,{'charizardite-x':10,'charizardite-y':3});
+  for(const ch of x.chapters){
+    assert.equal(ch.independent,1);
+    assert.equal(ch.items.length,2);
+    assert.equal(ch.items[0].need,3);
+    assert.equal(ch.gain,ch.items[0].rate/3);
+  }
+  assert(x.chapters.length);
+});
+test('同章不同路段分别过滤昼夜和天气，锁定章节排除',()=>{
+  const s=save(),goals={swampertite:8,blazikenite:4,sceptilite:2};
+  Object.assign(s.adv,{chapter:31,nodes:[{name:'Route 104'}],unlocked:31});
+  const current=(hour,weather)=>projected(s,hour,goals,{phase:hour===21?'night':'day',weather,place:'104号道路'}).chapters[0];
+  const night=current(21,'rain');
+  assert.equal(night.ch,31);
+  assert.equal(night.independent,2);
+  assert(night.items.some(x=>x.key==='blazikenite'));
+  assert(!night.items.some(x=>x.key==='sceptilite'));
+  assert.equal(current(21,'').independent,1);
+  const day=current(10,'rain');
+  assert.equal(day.independent,2);
+  assert(day.items.some(x=>x.key==='sceptilite'));
+  s.adv.unlocked=30;
+  assert.equal(current(21,'rain'),undefined);
+});
+test('隐藏点需要当前队员，已生成或集齐不计分，冷却会降低优先级',()=>{
+  const s=save(),goals={pinsirite:8,gengarite:2};
+  const pink=()=>projected(s,10,goals).chapters.find(x=>x.ch===4);
+  assert.equal(pink().independent,1);
+  bring(s,94);
+  const ready=pink();
+  assert.equal(ready.independent,2);
+  assert(ready.items.some(i=>i.kind==='spot'));
+  s.stats={battles:101};s.mega.qb={gengarite:100};
+  assert(pink().gain<ready.gain);
+  s.mega.wait={gengarite:0};
+  assert.equal(pink().independent,1);
+  delete s.mega.wait;s.mega.g.gengarite=s.mega.s.gengarite=[1,0];
+  assert.equal(pink().independent,1);
+});
+test('送神山夜间有雾也只判一个隐藏点，优先目标冷却时不顺延',()=>{
+  const s=save();bring(s,308,354);
+  Object.assign(s.adv,{chapter:38,nodes:[{name:'Sommet du Mont Mémoria'}]});
+  const pick=weather=>projected(s,21,{medichamite:10,banettite:1},
+    {phase:'night',weather,place:'送神山山顶'}).chapters[0];
+  s.stats={battles:80};s.mega.qb={medichamite:79};
+  assert.equal(pick('fog').items.length,1);
+  assert.equal(pick('fog').items[0].key,'medichamite');
+  assert.equal(pick('').items[0].key,'banettite');
 });
 test('徽章图和奖励名称不影响试算，章节数值和伤害变化仍可识别',()=>{
   const story=',BADGE_IMG:{A:1},badgeSheet(t){return t},badgeSrc(t){return t},badgeHtml(t){return t},REGIONS:[],CHAPTERS:[{power:1}]';

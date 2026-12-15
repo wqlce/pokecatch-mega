@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.20.0
-// @description  只读查看 Mega 石收集进度。按存档试算传说超级团战、异色首领和精英联盟的胜率、配队和培养收益。
+// @version      1.21.0
+// @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
 // @grant        GM_getValue
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.20.0';
+  const VERSION = '1.21.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -640,6 +640,12 @@
   ];
 
   var SPOT_CHAPTER = { gengarite:4, ampharosite:19, medichamite:38, cameruptite:34, banettite:38, galladite:51 };
+  // 只计常规循环的野怪和训练家战，按整轮估算隐藏点冷却。
+  const SPOT_BATTLES = {4:22,19:19,34:25,38:30,51:26};
+  const SPOT_WEATHER = {
+    '34|Route 112':{weather:['sun','rain','storm']},
+    '38|Sommet du Mont Mémoria':{weather:['fog','rain','snow']}
+  };
   var SPOT_BADGE = { 4:'粉红徽章', 19:'钢铁徽章', 34:'热量徽章', 38:'送神山', 51:'铺石徽章' };
   var REGIONS = [[84, 'kalos'], [66, 'unova'], [48, 'sinnoh'], [31, 'hoenn'], [14, 'johto'], [0, 'kanto']];
   var REGION_NAMES = { kanto: '关都', johto: '城都', hoenn: '丰缘', sinnoh: '神奥', unova: '合众', kalos: '卡洛斯' };
@@ -1045,6 +1051,7 @@
         ? '下次判定 '+Number((boostedRate(cfg.rate,misses,cfg.from,cfg.step)*100).toFixed(4))+'% · 连续未出 '+misses+' 次' : '';
       return setForecast({
         key,name,cnt,ownN,ownS,pending,hint,where:placeLabel(rule.at),spotReady:!why,
+        teamReady:team.every(([id])=>present.has(id)),
         when:CH_W[when],team:team.map(pair=>pair[1]).join(' + '),status:hints.filter(Boolean).join(' · ')
       },forecast,pending == null ? why : '','spot');
     }
@@ -1083,10 +1090,12 @@
     "7": {"name":"绿色徽章","steps":[26.1,26.1]},
     "15": {"name":"昆虫徽章","steps":[28.1,28.1]},
     "17": {"name":"雾徽章","steps":[29.4,29.4]},
+    "19": {"name":"钢铁徽章","steps":[23.4,23.4]},
     "20": {"name":"愤怒之湖","steps":[26.4,26.4]},
     "30": {"name":"白银山","steps":[24.7,24.7]},
     "31": {"name":"原石徽章","steps":[26.1,26.1]},
     "32": {"name":"拳头徽章","steps":[23.4,23.4]},
+    "34": {"name":"热量徽章","steps":[30.4,30.4]},
     "36": {"name":"平衡徽章","steps":[28.8,28.8]},
     "37": {"name":"羽毛徽章","steps":[31.1,31.1]},
     "38": {"name":"送神山","steps":[34.4,34.4]},
@@ -1094,6 +1103,7 @@
     "42": {"name":"冠军之路","steps":[21.7,21.7]},
     "49": {"name":"森林徽章","steps":[45.5,45.5]},
     "50": {"name":"遗迹徽章","steps":[31.4,31.4]},
+    "51": {"name":"铺石徽章","steps":[31.1,31.1]},
     "52": {"name":"湿地徽章","steps":[46.5,46.5]},
     "83": {"name":"巨人洞窟","steps":[35.2,35.2]},
     "87": {"name":"岩壁徽章","steps":[27.1,27.1]},
@@ -1408,7 +1418,7 @@
   }
   // 天气按章节共用一小时的随机序列。优先采用当前画面，再看游走传说、限时团战和各路段气候。
   function farmWeather(save,ch,name,phase,now,scene,config) {
-    const area=FARM_ENV.routes[ch+'|'+name];
+    const area=FARM_ENV.routes[ch+'|'+name]||SPOT_WEATHER[ch+'|'+name];
     if(!area||area.indoor)return '';
     const here=activeRoute(save.adv);
     if(here.name===name&&save.adv.chapter===ch&&scene&&[name,placeLabel(name)].includes(scene.place))return scene.weather||'';
@@ -1416,20 +1426,20 @@
     for(const [id,r] of Object.entries(save.roam?.at||{})){
       if(r?.ch===ch&&r.until>now&&FARM_ENV.roam[id]&&!save.roam.caught?.includes(+id))return FARM_ENV.roam[id];
     }
-    // 已收录的野外目标中，只有 1 号道路与章节团战共用天气。
-    const raid=ch===0&&name==='Route 1'&&!ownedTbl(save.mega?.s,'pidgeotite');
-    if(raid&&raidOpen('pidgeotite',slot,config?.event))return 'gale';
+    if(ch===0&&name==='Route 1'&&raidOpen('pidgeotite',slot,config?.event))return 'gale';
+    if(ch===38&&name==='Sommet du Mont Mémoria'&&raidOpen('glalitite',slot,config?.event))return 'snow';
     const key='ch'+ch;
     let streak=0;
     while(streak<64&&slotRoll(key+'|'+(slot-streak))<FARM_ENV.chance)streak++;
     if(!(streak%2))return '';
     const allowed=wx=>phase!=='night'||!FARM_ENV.types.includes(wx);
-    const picks=Object.entries(FARM_ENV.climates[ch]).filter(([wx])=>allowed(wx));
+    const climate=ch===34?{rain:4,sun:7,storm:1.5,ash:4}:FARM_ENV.climates[ch];
+    const picks=Object.entries(climate).filter(([wx])=>allowed(wx));
     let draw=slotRoll(slot+'|'+key)*picks.reduce((s,x)=>s+x[1],0);
     for(const [wx,weight] of picks){
       draw-=weight;if(draw>0)continue;
       const local=[wx,...(FARM_ENV.shift[wx]||[])].find(k=>allowed(k)&&area.weather.includes(k))||'';
-      return raid&&local==='gale'?'':local;
+      return local;
     }
     return '';
   }
@@ -1490,7 +1500,7 @@
       note=live?'当前路段可计数':'章节已选对，等走到'+current.names.map(placeLabel).join('或');
       if(current!==best)note+=' · 可换到推荐章节提速';
     }else if(Number.isInteger(ch))note=ch===best.ch?'等走到'+best.names.map(placeLabel).join('或'):'建议切换到'+FARM_CHAPTERS[best.ch].name;
-    return {need,best,next,note,steps:best?need/best.score:Infinity};
+    return {need,best,choices,next,note,steps:best?need/best.score:Infinity};
   }
   function farmPace(count) {
     return count<1?'平均 '+(1/count).toFixed(1)+' 轮计 1 场':'平均每轮计 '+Number(count.toFixed(2))+' 场';
@@ -1499,7 +1509,7 @@
     const plan=row.farm,route=FARM_ROUTES[row.tag];
     if(!plan||!route)return '<div class="mmaps">计入路段 · '+row.where+'</div>';
     const {best,next}=plan,focus=best||next;
-    const title=best?'现在推荐':next?'预计'+(next.tomorrow?'明天 ':' ')+RAID_TIME.format(next.at)+' 可刷':'';
+    const title=best?'单刷推荐':next?'预计'+(next.tomorrow?'明天 ':' ')+RAID_TIME.format(next.at)+' 可刷':'';
     let html=focus?'<div class="farmbest"><b>'+title+'</b><br>'+focus.where+
       '<br><small>'+farmPace(focus.count)+'</small></div>':'';
     const other=route.places.flatMap(({ch,areas})=>{
@@ -1508,6 +1518,64 @@
     });
     html+='<div class="mmaps">击败 '+route.names+' 才计数'+(other.length?'<br>'+(focus?'其他计入路段':'计入路段')+'<br>'+other.join('<br>'):'')+'</div>';
     return html;
+  }
+  // 同一时刻比较各章每个步骤能完成的剩余进度。每个独立计数器只计最近一次掉落。
+  function rankChapters(rows,save,phase,now,scene,c) {
+    if(!save.adv||!Number.isInteger(save.adv.unlocked))return [];
+    const chapters=new Map();
+    function add(row,ch,channel,rate,need,names,wait=0){
+      if(!(need>0&&Number.isFinite(need)&&rate>0&&Number.isFinite(rate)))return;
+      if(!chapters.has(ch))chapters.set(ch,new Map());
+      const channels=chapters.get(ch);
+      const item={key:row.key,kind:row.kind,name:row.name.replace('进化石','').trim(),
+        count:rate*FARM_CHAPTERS[ch].steps[Number(phase==='night')],
+        color:row.remN<=row.remS?'普通':'闪光',need,names,wait,rate,gain:rate/need};
+      const group=channels.get(channel);
+      if(!group)channels.set(channel,{main:item,items:[item]});
+      else{
+        group.items.push(item);
+        if(item.gain>group.main.gain)group.main=item;
+      }
+    }
+    // 不能只汇总单刷第一名。某颗石头的次优路线可能正好能顺带刷另一颗。
+    if(c.wild)for(const row of rows.wild){
+      for(const choice of row.farm?.choices||[]){
+        add(row,choice.ch,'wild:'+row.tag,choice.score,row.farm.need,choice.names);
+      }
+    }
+    // 隐藏点在创建章节时按配置顺序查找首个符合条件的目标，之后才检查冷却。
+    // 送神山两个目标共用山顶，每次创建章节最多判定其中一个。
+    if(c.spot&&!activeRoute(save.adv).special){
+      const occupied=new Set();
+      for(const rule of SPOTS){
+        const ch=SPOT_CHAPTER[rule.key],name=rule.at.split(':')[1];
+        const row=rows.spot?.find(r=>r.key===rule.key);
+        if(!row?.spotReady||!row.teamReady||row.pending!=null||(row.ownN&&row.ownS)||
+           occupied.has(rule.at)||!(ch<=save.adv.unlocked))continue;
+        if(rule.when&&rule.when!==phase){
+          if(rule.when==='day'||rule.when==='night')continue;
+          if(!c.ch&&ch===38){occupied.add(rule.at);continue}
+          if(farmWeather(save,ch,name,phase,now,scene,c.config)!==rule.when)continue;
+        }
+        occupied.add(rule.at);
+        const gap=c.spotConfig.gap,wait=battlesToSpot(save,rule,gap);
+        const battles=SPOT_BATTLES[ch],need=Math.min(row.remN,row.remS);
+        const stepCount=FARM_CHAPTERS[ch].steps[Number(phase==='night')];
+        const interval=Math.max(1,Math.ceil(gap/battles));
+        const loops=Math.ceil(wait/battles)+1+(need-1)*interval;
+        add(row,ch,'spot:'+rule.at,need/(loops*stepCount),need,[name],wait);
+      }
+    }
+    const ranking=[];
+    for(const [ch,channels] of chapters){
+      const groups=Array.from(channels.values()).sort((a,b)=>b.main.gain-a.main.gain);
+      const items=groups.flatMap(g=>g.items.sort((a,b)=>a.need-b.need));
+      const names=[...new Set(items.flatMap(item=>item.names))];
+      const gain=groups.reduce((sum,g)=>sum+g.main.gain,0);
+      ranking.push({ch,gain,items,where:routeLabel(ch,names),independent:groups.length,
+        here:save.adv.chapter===ch&&!activeRoute(save.adv).special});
+    }
+    return ranking.sort((a,b)=>b.gain-a.gain||b.independent-a.independent||Number(b.here)-Number(a.here)||a.ch-b.ch);
   }
   function adviseFarm(rows,save,phase,now,scene,c) {
     rows.fastest=null;
@@ -1518,13 +1586,37 @@
       row.status=row.farm.note;
       if(row.farm.best&&(!rows.fastest||row.farm.steps<rows.fastest.farm.steps))rows.fastest=row;
     }
+    rows.chapters=c.prediction&&routesOk(c)?rankChapters(rows,save,phase,now,scene,c):[];
   }
-  function farmCard(row){
-    if(!row)return '';
-    const {need,best}=row.farm;
-    return '<button class="farmnow" type="button" data-act="farm" data-key="'+row.key+'">'+
-      '<span>野外预计最快 · '+row.name+' ›</span><b>'+best.where+'</b>'+
-      '<small>'+(row.remN<=row.remS?'普通':'闪光')+'还差 '+need+' 场 · '+farmPace(best.count)+'</small></button>';
+  function farmCard(chapters){
+    const best=chapters?.[0];
+    if(!best)return '';
+    const shared=best.independent<best.items.length;
+    const onePlace=best.items.every(x=>x.names.join()===best.items[0].names.join());
+    const summary=best.independent>1?'同刷 '+best.independent+' 种':shared?'共用计数':'单项优先';
+    const list=best.items.map((item,i)=>{
+      const extra=item.kind==='spot'?'隐藏点'+(item.wait?' · 再打 '+item.wait+' 场解除冷却':''):
+        (best.items.length===1?farmPace(item.count):'');
+      const location=onePlace?'':item.names.map(placeLabel).join(' / ');
+      const sub=[location,extra].filter(Boolean).join(' · ');
+      return '<button class="farmitem" type="button" data-act="'+(i?'farm-extra':'farm')+'" data-kind="'+item.kind+'" data-key="'+item.key+'">'+
+        '<span>'+item.name+'</span><span>'+item.color+'还差 '+item.need+(item.kind==='spot'?' 次':' 场')+' ›</span>'+
+        (sub?'<small>'+sub+'</small>':'')+'</button>';
+    }).join('');
+    const runners=chapters.slice(1,3);
+    if(!chapters.slice(0,3).some(x=>x.independent>1)){
+      const multi=chapters.find(x=>x.independent>1);
+      if(multi)runners.push(multi);
+    }
+    const alternatives=runners.map((x,i)=>
+      '<div><b>'+(i===2?'同刷备选':i+2)+' · '+chapterName(x.ch)+'</b><br>'+x.items.map(t=>t.name).join('、')+'</div>').join('');
+    const expanded=VIEW.farmOpen;
+    return '<section class="farmnow"><div class="farmlead"><span>综合推荐 · '+summary+(best.here?' · 当前章节':'')+'</span>'+
+      '<b>'+(onePlace?best.where:chapterName(best.ch))+'</b></div>'+list+
+      '<button type="button" class="farmtoggle" data-act="farm-more" aria-expanded="'+expanded+'">'+
+      (expanded?'收起 ▴':alternatives?'备选章节与推荐依据 ▾':'推荐依据 ▾')+'</button>'+
+      (expanded?'<div class="farmcompare">'+alternatives+
+        '<p>按章节长度、遇敌效率和剩余次数，合计各目标的进度。共用计数只算最近一颗。隐藏点需满足队伍和时段条件。团战需手动挑战，单独列出。</p></div>':'')+'</section>';
   }
 
   // 仅持久化本面板的显示偏好。首次升级从旧配置中提取布局。
@@ -1544,7 +1636,7 @@
     try { GM_setValue(CFG_KEY,JSON.stringify({x,y,w,h,fold})); }
     catch { /* 此次浏览仍可继续使用。 */ }
   }
-  const VIEW = {page:'home',item:'',allRaids:false,html:''};
+  const VIEW = {page:'home',item:'',allRaids:false,farmOpen:false,html:''};
   let host, sr, bodyEl;
   function mobilePanel() {
     return window.innerWidth <= 620 || window.innerHeight <= 480;
@@ -1642,9 +1734,14 @@
         .warn{border-radius:10px;background:#4b2730;color:#ffdebb;border:1px solid #ad6754;margin:0 0 10px;padding:9px}
         [data-act=all-raids]{color:#ddd0ff;background:#2d2844;width:100%;border-radius:0}
         .farmnow,.farmbest{display:block;text-align:left;line-height:1.55;background:#193637;color:#c3f5e4;border:1px solid #36786e;border-radius:12px;padding:9px 11px}
-        .farmnow{width:100%;margin:0 0 12px}.farmnow span,.farmnow b,.farmnow small{display:block;overflow-wrap:anywhere}
-        .farmnow span,.farmnow small,.farmbest small{font-size:var(--small);color:#a3e8d9}
-        .farmnow b{margin:2px 0;color:#fff}.farmbest b{color:#9df2d8}
+        .farmnow{width:100%;margin:0 0 12px;padding:0;overflow:hidden;overflow-wrap:anywhere}
+        .farmlead{padding:9px 11px}.farmlead span,.farmitem small,.farmbest small,.farmcompare{font-size:var(--small);color:#a3e8d9}
+        .farmnow b{display:block;color:#fff}.farmbest b{color:#9df2d8}
+        .farmnow button{width:100%;background:transparent;color:inherit;border-radius:0;border-top:1px solid #31605a;padding:8px 11px;min-height:42px;text-align:left;font-size:var(--small)}
+        .farmnow button:hover,.farmnow button:focus-visible{background:#23514d}
+        .farmitem{display:grid;grid-template-columns:1fr auto;gap:1px 6px;align-items:center}
+        .farmitem span+span{color:#ffdc98}.farmitem small{grid-column:1/-1;font-weight:400;font-size:1em}
+        .farmcompare{padding:0 11px 9px}.farmcompare div+div{margin-top:6px}.farmcompare p{margin:6px 0 0}.farmcompare b{display:inline}
         .sec{overflow:hidden}
         .foldh,.stone{display:flex;gap:8px;align-items:center;justify-content:space-between}
         .foldh,.stone{width:100%;min-height:54px;text-align:left;padding:11px 13px;border-radius:0}
@@ -1712,8 +1809,9 @@
       return;
     }
     if (!act) return;
-    if(act==='farm'){
-      CFG.fold.wild=false;VIEW.item=t.dataset.key;saveCfg();render();
+    if(act==='farm-more'){VIEW.farmOpen=!VIEW.farmOpen;render();return}
+    if(act==='farm'||act==='farm-extra'){
+      CFG.fold[t.dataset.kind==='spot'?'spot':'wild']=false;VIEW.item=t.dataset.key;saveCfg();render();
       const link=bodyEl.querySelector('[data-stone="'+VIEW.item+'"]');
       link?.focus({preventScroll:true});link?.scrollIntoView({block:'start'});return;
     }
@@ -1841,7 +1939,7 @@
     var completed = [].concat(rows.ch, rows.wild, rows.spot, rows.other).filter(function (row) { return !missing(row); });
     completed.sort(function (a, b) { return a.name.localeCompare(b.name, 'zh'); });
     return sectionHtml('active', '团战进行中', chapter.filter(function (row) { return row.raidOpen; }).sort(byRaidTime)) +
-      farmCard(rows.fastest) +
+      farmCard(rows.chapters) +
       sectionHtml('ch', '接下来的团战', chapter.filter(function (row) { return !row.raidOpen; }).sort(byRaidTime)) +
       sectionHtml('wild', '野外掉落', rows.wild.filter(missing).sort(byRemaining)) +
       sectionHtml('spot', '隐藏点', rows.spot.filter(missing).sort(byRemaining)) +
