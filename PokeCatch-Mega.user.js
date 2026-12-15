@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.19.0
+// @version      1.19.1
 // @description  只读查看 Mega 石收集进度。按存档试算传说超级团战、异色首领和精英联盟的胜率、配队和培养收益。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.19.0';
+  const VERSION = '1.19.1';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -22,7 +22,8 @@
     '/bundle/app.5718a4349b.js': 'v0.6.232',
     '/bundle/app.b2c3cb2405.js': 'v0.6.233',
     '/bundle/app.0858e68d80.js': 'v0.6.246',
-    '/bundle/app.f62bce8f30.js': 'v0.6.247'
+    '/bundle/app.f62bce8f30.js': 'v0.6.247',
+    '/bundle/app.21515a1bca.js': 'v0.6.248'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -261,28 +262,84 @@
     ]
   };
   const CHECK_GROUPS = {
-    prediction:'save seed weather clock stones drops raids raidConfig wildRoll raidRoll spotRoll take',
     shared:'evolution forms world adventure game',
     elite:'save weather clock dex moves damage status levels night slots exp combat boss round rank candies accuracy gems zones megaRaid'
   };
-  // 整组匹配新保底逻辑，避免混用不同版本的颜色规则和概率配置。
+  // 只在算法与计数方式匹配时读取这组参数。下载的游戏代码仅作文本比对。
   const PITY_RULES = {
-    clock:'a3a6da9785d22944e7528733', drops:'957f2b2df6f1e3d031438dc6',
-    raids:'5ee1c94ceefccdb2366ae220', raidConfig:'98a9e4b3761bff29650f6123'
+    clock:'a3a6da9785d22944e7528733', drops:'957f2b2df6f1e3d031438dc6', raids:'5ee1c94ceefccdb2366ae220'
   };
-  // 两版的团战和周名单逻辑需要成组校验，避免把旧解锁条件套入新存档。
-  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js'];
+  const RAID_246 = {gem:.03,shiny:.1,event:.075,from:30,step:.01,shinyFrom:5,shinyStep:.01};
+  const RAID_248 = {...RAID_246,step:.005};
+  const SPOT_246 = {rate:.01,gap:15,from:30,step:.005};
+  function spotConfig(text) {
+    // 仅将这四个字面量还原为基准值，替换后的整个掉落算法仍须通过指纹检查。
+    if(!text)return null;
+    const re=/\bconst ([\w$]+)=([\d.]+),([\w$]+)=(\d+),([\w$]+)=\{FROM:(\d+),STEP:([\d.]+)\}/g;
+    const found=[...text.matchAll(re)];
+    if(found.length!==1)return null;
+    const [token,a,base,b,delay,c,limit,increment]=found[0];
+    if(![base,delay,limit,increment].every(x=>/^(?:(?:0|[1-9]\d*)(?:\.\d+)?|\.\d+)$/.test(x)))return null;
+    const rate=Number(base),gap=Number(delay),from=Number(limit),step=Number(increment);
+    if(![gap,from].every(Number.isSafeInteger)||![rate,step].every(x=>x>=0&&x<=1))return null;
+    const reference=text.replace(token,()=>'const '+a+'=.01,'+b+'=15,'+c+'={FROM:30,STEP:.005}');
+    return {reference,values:{rate,gap,from,step}};
+  }
+  function chapterConfig(text) {
+    // 限定对象层级、键集合和数字字面量。不求值、不回退到旧版概率。
+    if (!text || text.length>600 || !/^,MEGA_CHAPTER:\{/.test(text)) return null;
+    function fields(raw,keys) {
+      const out=Object.create(null);
+      for (const pair of raw.split(',')) {
+        const match=/^([A-Z_]+):((?:0|[1-9]\d*)(?:\.\d+)?|\.\d+)(?:([eE][+-]?\d+))?$/.exec(pair.trim());
+        if(!match || !keys.includes(match[1]) || Object.hasOwn(out,match[1]))return null;
+        const value=Number(match[2]+(match[3]||''));
+        if(!Number.isFinite(value))return null;
+        out[match[1]]=value;
+      }
+      return keys.every(k=>Object.hasOwn(out,k)) ? out : null;
+    }
+    const body=/^,MEGA_CHAPTER:\{([^{}]+),PITY:\{([^{}]+)\}\}$/.exec(text);
+    if(!body)return null;
+    const cfg=fields(body[1],['GEM','SHINY','POWER','HP','EVENT']);
+    const pity=fields(body[2],['FROM','STEP','SHINY_FROM','SHINY_STEP']);
+    if(!cfg||!pity || cfg.POWER<=0 || cfg.HP<=0)return null;
+    const {GEM:gem,SHINY:shiny,EVENT:event}=cfg;
+    const {FROM:from,STEP:step,SHINY_FROM:shinyFrom,SHINY_STEP:shinyStep}=pity;
+    if(![gem,shiny,event,step,shinyStep].every(v=>v>=0&&v<=1) ||
+       ![from,shinyFrom].every(v=>Number.isSafeInteger(v)&&v>=0))return null;
+    return {gem,shiny,event,from,step,shinyFrom,shinyStep};
+  }
+  // 各来源共用存档和随机序列，独立检查调用点。旧版与新版计数规则不能混用。
+  function stoneSupport(parts,hashes,bad,spotValues) {
+    const good=(...keys)=>keys.every(k=>!!hashes[k]&&!bad.has(k));
+    const pity=hashes.drops===PITY_RULES.drops && hashes.clock===PITY_RULES.clock;
+    const classic=good('clock','drops');
+    const common=(pity||classic) && good('save','seed','stones');
+    const config=pity ? chapterConfig(parts.raidConfig) : classic&&good('raidConfig') ? RAID_246 : null;
+    const raids=pity ? hashes.raids===PITY_RULES.raids : good('raids');
+    const ch=!!(common&&config&&raids&&good('weather','raidRoll'));
+    const wild=common&&good('wildRoll');
+    const spot=common&&good('spotRoll','take');
+    const geodes=common&&pity&&good('gems')&&hashes.rank==='9d1c3a6cdca9e9ac5b9a9dfa';
+    return {prediction:ch||wild||spot||geodes,pity,config,ch,wild,spot,geodes,spotConfig:pity?spotValues:SPOT_246};
+  }
+  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js'];
   const RAID_CORE={
-    adventure:'141d4c5edf8ceb8591b62dc5',game:'93882602ea9f7b3422077c80',forms:'5b92aa8055b7fa1f77f2e820',
+    adventure:'141d4c5edf8ceb8591b62dc5',forms:'5b92aa8055b7fa1f77f2e820',
     rank:'9d1c3a6cdca9e9ac5b9a9dfa',boss:'21c73a2dbbae39939d1f6d9c',clock:PITY_RULES.clock
   };
   const WEEKLY_RULES=[
-    {world:'40fc69a7802c99007743c2bb',zones:'41ef81796758b8f957d1889e',megaRaid:'6c1f4f15b113c6627c10dbad'},
-    {world:'bf1e907a63f716e87af8f391',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'}
+    {game:'93882602ea9f7b3422077c80',world:'40fc69a7802c99007743c2bb',zones:'41ef81796758b8f957d1889e',megaRaid:'6c1f4f15b113c6627c10dbad'},
+    {game:'93882602ea9f7b3422077c80',world:'bf1e907a63f716e87af8f391',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'},
+    {game:'d09c0e602426c6a4aadef346',world:'126be6224a49b7027ce2686d',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'}
   ];
-  const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>[
-    path,{path,label,mode:'known',prediction:true,pity:RAID_BUILDS.includes(path),geodes:RAID_BUILDS.includes(path),modern:RAID_BUILDS.includes(path),elite:["95e43dca13","5718a4349b","b2c3cb2405","0858e68d80","f62bce8f30"].includes(path.split('.')[1])}
-  ]));
+  const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>{
+    const modern=RAID_BUILDS.includes(path);
+    const config=path==='/bundle/app.21515a1bca.js'?RAID_248:RAID_246;
+    const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
+    return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,spotConfig:SPOT_246}];
+  }));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
   let pendingClient = null;
 
@@ -295,6 +352,8 @@
       throw Error('构建文件不匹配');
     const code = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
     const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set(), hashes = {};
+    const spot=spotConfig(parts.drops);
+    if(spot)parts.drops=spot.reference;
     for (const name of Object.keys(CHECKSUMS)) {
       try {
         const text = parts[name];
@@ -303,12 +362,9 @@
       } catch { bad.add(name); }
     }
     const passes = key=>CHECK_GROUPS[key].split(' ').every(k=>CHECKSUMS[k] && !bad.has(k));
-    const pity=Object.entries(PITY_RULES).every(([key,digest])=>hashes[key]===digest);
-    const prediction=CHECK_GROUPS.prediction.split(' ').every(k=>
-      (pity && Object.hasOwn(PITY_RULES,k)) || (CHECKSUMS[k] && !bad.has(k)));
+    const support=stoneSupport(parts,hashes,bad,spot?.values||SPOT_246);
     const route246=WEEKLY_RULES.some(w=>hashes.world===w.world) &&
       hashes.forms==='5b92aa8055b7fa1f77f2e820' && hashes.daily==='e11e8714b34494c16c7d9365';
-    const geodes=pity && !bad.has('gems') && hashes.rank==='9d1c3a6cdca9e9ac5b9a9dfa';
     const match=o=>Object.entries(o).every(([k,v])=>hashes[k]===v);
     const weekly=WEEKLY_RULES.find(match);
     const modern=!!weekly && match(RAID_CORE);
@@ -317,7 +373,9 @@
           Object.hasOwn(RAID_CORE,k)||Object.hasOwn(weekly,k)||!!hashes[k]&&!bad.has(k))
       : passes('shared') && passes('elite');
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
-    return {label:version?'v'+version:id,mode:'checked',prediction,pity,geodes,route246,modern,elite,changed:[...bad]};
+    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite,
+      changed:[...bad].filter(k=>!(route246&&k==='daily') && !(support.pity&&(Object.hasOwn(PITY_RULES,k)&&hashes[k]===PITY_RULES[k] || k==='raidConfig'&&support.config)) &&
+        !(modern&&(Object.hasOwn(RAID_CORE,k)||Object.hasOwn(weekly,k))))};
   }
 
   async function probeClient(record) {
@@ -387,7 +445,10 @@
   }
   function checkSummary(c) {
     if (c.mode!=='checked' && !(c.mode==='known' && c.pity && !c.elite)) return '';
-    const list=[['prediction','预测'],['elite','精英']];
+    const list=c.prediction&&(!c.ch||!c.wild||!c.spot)
+      ? [['ch','团战'],['wild','野外'],['spot','隐藏点'],['elite','精英']]
+      : [['prediction','预测'],['elite','精英']];
+    if(c.pity&&!c.geodes)list.push(['geodes','晶洞']);
     return list.map(([k,title])=>title+(c[k]?'✓':'暂停')).join(' · ');
   }
   function clientState(path,save) {
@@ -406,7 +467,6 @@
 
 
   var KALOS_CHAMPION = 100;
-  var SPOT_GAP = 15;
   var RAID_SLOT_MS = 60 * 60 * 1000;
   var RAID_SLOT_CHANCE = 0.075;
   var RAID_LOOKAHEAD = 24 * 7;
@@ -575,15 +635,15 @@
     return Math.floor(now / RAID_SLOT_MS);
   }
 
-  function raidOpen(key, slot) {
+  function raidOpen(key, slot, chance=RAID_SLOT_CHANCE) {
     var streak = 0;
-    while (streak < 16 && raidChance(key, slot - streak) < RAID_SLOT_CHANCE) streak++;
+    while (streak < 16 && raidChance(key, slot - streak) < chance) streak++;
     return streak % 2 === 1;
   }
 
-  function raidWindow(key, hour) {
+  function raidWindow(key, hour, chance=RAID_SLOT_CHANCE) {
     for (var slot = hour; slot < hour + RAID_LOOKAHEAD; slot++) {
-      if (raidOpen(key, slot)) return { open: slot === hour, start: slot * RAID_SLOT_MS, end: (slot + 1) * RAID_SLOT_MS };
+      if (raidOpen(key, slot, chance)) return { open: slot === hour, start: slot * RAID_SLOT_MS, end: (slot + 1) * RAID_SLOT_MS };
     }
     return null;
   }
@@ -621,11 +681,11 @@
     return Object.hasOwn(table,key) ? countValue(table[key]) : fallback;
   }
 
-  function raidStreak(mega,key,wins) {
+  function raidStreak(mega,key,wins,config=RAID_246) {
     const table=mega.dry;
     if (table !== undefined && (!table || typeof table!=='object' || Array.isArray(table))) return null;
     const prior=table?.[key];
-    if (prior===undefined) return [wins,Math.floor(wins*.1)];
+    if (prior===undefined) return [wins,Math.floor(wins*config.shiny)];
     const n=readStreak(prior,'n',null), s=readStreak(prior,'s',null);
     return n===null || s===null ? null : [n,s];
   }
@@ -634,17 +694,20 @@
     return Math.min(1,base+Math.max(0,misses+1-limit)*step);
   }
 
-  function scanChapter(raid, wins, sample, ordinary, rare, streak=null) {
+  function chapterRate(config,shiny,misses) {
+    return boostedRate(config.gem,misses,shiny?config.shinyFrom:config.from,shiny?config.shinyStep:config.step);
+  }
+  function scanChapter(raid, wins, sample, ordinary, rare, streak=null, config=RAID_246) {
     const result = {};
     let needed = missingColors(ordinary || raid.shiny, rare);
     const misses=streak?.slice();
     for (let delta=1; needed && delta<=CAP; ++delta) {
       const index=wins+delta-1;
-      const shiny=!!raid.shiny || (!!misses && !(needed & STANDARD)) || sample('mraid',raid.key,index,0)<.1;
+      const shiny=!!raid.shiny || (!!misses && !(needed & STANDARD)) || sample('mraid',raid.key,index,0)<config.shiny;
       const color=shiny ? SPARKLE : STANDARD;
       if (!(needed & color)) continue;
       const channel=shiny ? 1 : 0;
-      const rate=raid.gem ?? (misses ? boostedRate(.03,misses[channel],shiny?5:30,.01) : .03);
+      const rate=raid.gem ?? (misses ? chapterRate(config,shiny,misses[channel]) : config.gem);
       if (sample('mraid',raid.key,index,1)<rate) {
         result[shiny?'s':'n']=index+1;
         needed ^= color;
@@ -656,13 +719,13 @@
   }
 
   // 喷火龙 X 和 Y 共用一条计数序列。某颗集齐后，从下一次抽选起排除它。
-  function projectPool(source, tag, start, sample, pool, rate, misses=null) {
+  function projectPool(source, tag, start, sample, pool, rate, misses=null, config=SPOT_246) {
     const drops = {};
     let remaining = pool.filter(item => item.need);
     const stop = start + CAP;
     const split = source === "gem";
     for (let step = start; remaining.length && step < stop; ++step) {
-      const chance=misses===null ? rate : boostedRate(rate,misses,30,.005);
+      const chance=misses===null ? rate : boostedRate(rate,misses,config.from,config.step);
       if (sample(source,tag,step,0) >= chance) {
         if (misses!==null) misses++;
         continue;
@@ -687,9 +750,9 @@
     return projectPool("gem",rule.tag,battles,sample,pool,rule.rate);
   }
 
-  function scanSpot({key}, attempts, sample, normal, shiny, misses=null) {
+  function scanSpot({key}, attempts, sample, normal, shiny, misses=null, config=SPOT_246) {
     const singleton = [{key, need:missingColors(normal,shiny)}];
-    return projectPool("spot",key,attempts,sample,singleton,0.01,misses)[key] || {};
+    return projectPool("spot",key,attempts,sample,singleton,config.rate,misses,config)[key] || {};
   }
 
   // 三颗石头共用至尊晶洞已开启数。池内只保留尚未集齐两种颜色的目标。
@@ -761,12 +824,12 @@
     return null;
   }
 
-  function battlesToSpot(save, spot) {
+  function battlesToSpot(save, spot, gap) {
     var mega = save.mega || {};
     var last = countValue(mega.qb && mega.qb[spot.key]);
     var current = countValue(save.stats && save.stats.battles);
     if (last === null || current === null || current < last) return 0;
-    return Math.max(0, SPOT_GAP - (current - last));
+    return Math.max(0, gap - (current - last));
   }
 
   function setForecast(row, hit, reason, kind) {
@@ -859,19 +922,20 @@
       const {key,name,where,when} = rule;
       const cnt = counter(mega.r,key);
       const {ownN,ownS} = flags(key);
-      const pity=client.pity && rule.gem==null;
-      const streak=pity ? raidStreak(mega,key,cnt) : null;
-      const why = invalid(cnt,'团战胜场') || (pity&&!streak?'团战保底计数异常':'') || (Number(adv.unlocked ?? -1) < rule.ch ? '对应章节尚未解锁' : '');
+      const config=client.config;
+      const pity=client.ch && client.pity && rule.gem==null;
+      const streak=pity ? raidStreak(mega,key,cnt,config) : null;
+      const why = invalid(cnt,'团战胜场') || (!client.ch?'章节团战规则有变，暂停本项预测':'') || (pity&&!streak?'团战保底计数异常':'') || (Number(adv.unlocked ?? -1) < rule.ch ? '对应章节尚未解锁' : '');
       const active = !why && !(ownS && (ownN || rule.shiny));
-      const slot = active ? raidWindow(key,hour) : null;
-      const forecast = active ? scanChapter(rule,cnt,sample,ownN,ownS,streak) : {};
+      const slot = active ? raidWindow(key,hour,config.event) : null;
+      const forecast = active ? scanChapter(rule,cnt,sample,ownN,ownS,streak,config) : {};
       let hint='';
       if (active && streak) {
-        const shiny=ownN || sample('mraid',key,cnt,0)<.1;
+        const shiny=ownN || sample('mraid',key,cnt,0)<config.shiny;
         const misses=streak[shiny?1:0];
-        const chance=boostedRate(.03,misses,shiny?5:30,.01);
+        const chance=chapterRate(config,shiny,misses);
         hint=(ownN?'固定闪光首领':shiny?'下一战闪光首领':'下一战普通首领')+
-          (shiny&&ownS?' · 闪光已拥有，本场不会掉普通石':' · 掉率 '+Math.round(chance*100)+'% · 同色未掉 '+misses+' 场');
+          (shiny&&ownS?' · 闪光已拥有，本场不会掉普通石':' · 掉率 '+Number((chance*100).toFixed(4))+'% · 同色未掉 '+misses+' 场');
       }
       return setForecast({
         key,name,where,cnt,ownN,ownS,hint,when:CH_W[when],
@@ -883,7 +947,7 @@
     function habitat(rule) {
       const {tag,fam,when,gems} = rule;
       const cnt = counter(mega.n,tag);
-      const why = invalid(cnt,'野外有效战斗');
+      const why = invalid(cnt,'野外有效战斗') || (!client.wild?'野外规则有变，暂停本项预测':'');
       const owned = prop => Object.fromEntries(gems.map(([key]) => [key,flags(key)[prop]]));
       const forecast = why ? {} : scanWild(rule,cnt,sample,owned('ownN'),owned('ownS'));
       const where = rule.at?.map(placeLabel).join(' / ') || '主线野外不限路段，仅击败目标家族计数';
@@ -903,8 +967,8 @@
       const {ownN,ownS} = flags(key);
       const cnt = counter(mega.q,key);
       const misses=client.pity ? readStreak(mega.qd,key,ownN||ownS?0:cnt) : null;
-      const why = invalid(cnt,'隐藏点判定') || (client.pity && misses===null?'隐藏点保底计数异常':'');
-      const pending = client.prediction ? spotPending(mega,key) : null;
+      const why = invalid(cnt,'隐藏点判定') || (!client.spot?'隐藏点规则有变，暂停本项预测':'') || (client.pity && misses===null?'隐藏点保底计数异常':'');
+      const pending = client.prediction && client.spot ? spotPending(mega,key) : null;
       const hints = [];
       if (pending != null) hints.push('返回指定路段拾取，当前隐藏点不会继续判定');
       else if (!ownN || !ownS) {
@@ -912,12 +976,13 @@
           route.name && rule.at !== at ? '当前路段没有这个隐藏点' : unmetCondition(when,route,scene));
         const absent = team.filter(([id]) => !present.has(id)).map(pair => pair[1]);
         if (Array.isArray(lineup) && absent.length) hints.push('当前冒险队伍缺少' + absent.join('、'));
-        const left = battlesToSpot(save,rule);
+        const left = why ? 0 : battlesToSpot(save,rule,client.spotConfig.gap);
         if (left) hints.push('距可再次判定还需经历 ' + left + ' 场战斗');
       }
-      const forecast = why || pending != null ? {} : scanSpot(rule,cnt,sample,ownN,ownS,misses);
+      const forecast = why || pending != null ? {} : scanSpot(rule,cnt,sample,ownN,ownS,misses,client.spotConfig);
+      const cfg=client.spotConfig;
       const hint=!why && pending==null && misses!==null && !(ownN&&ownS)
-        ? '下次判定 '+(Math.round(boostedRate(.01,misses,30,.005)*1000)/10)+'% · 连续未出 '+misses+' 次' : '';
+        ? '下次判定 '+Number((boostedRate(cfg.rate,misses,cfg.from,cfg.step)*100).toFixed(4))+'% · 连续未出 '+misses+' 次' : '';
       return setForecast({
         key,name,cnt,ownN,ownS,pending,hint,where:placeLabel(rule.at),spotReady:!why,
         when:CH_W[when],team:team.map(pair=>pair[1]).join(' + '),status:hints.filter(Boolean).join(' · ')
@@ -10646,7 +10711,8 @@
     },
     compatibility() {
       const c=clientState(bundlePath(),readSnapshot().save);
-      return {build:c.path?.split('.')[1]||'',mode:c.mode,prediction:c.prediction,elite:c.elite,changed:[...(c.changed||[])]};
+      return {build:c.path?.split('.')[1]||'',mode:c.mode,prediction:c.prediction,elite:c.elite,
+        sources:{chapter:!!(c.prediction&&c.ch),wild:!!(c.prediction&&c.wild),spot:!!(c.prediction&&c.spot),geodes:!!(c.prediction&&c.geodes)},changed:[...(c.changed||[])]};
     },
     refresh() { clientFor(bundlePath(),true); render(true); return true; },
     config() { return {...CFG,fold:{...CFG.fold}}; }

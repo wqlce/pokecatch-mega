@@ -9,18 +9,20 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,'..','PokeCatch-Mega.user.js'),'utf8');
 const stop = source.lastIndexOf('  try { loadCfg()');
 assert(stop > 0);
-const {buildRows,scanChapter,scanSpot,boostedRate,raidStreak,clientFor} = vm.runInNewContext(
-  source.slice(0,stop)+'return {buildRows,scanChapter,scanSpot,boostedRate,raidStreak,clientFor};})();',
+const {buildRows,scanChapter,scanSpot,boostedRate,raidStreak,clientFor,chapterConfig,spotConfig,stoneSupport,PITY_RULES} = vm.runInNewContext(
+  source.slice(0,stop)+'return {buildRows,scanChapter,scanSpot,boostedRate,raidStreak,clientFor,chapterConfig,spotConfig,stoneSupport,PITY_RULES};})();',
   {window:{},document:{getElementById:()=>null}}, {timeout:4000});
 const latest = '/bundle/app.0858e68d80.js';
 const prior = '/bundle/app.b2c3cb2405.js';
+const current = '/bundle/app.21515a1bca.js';
+const configText = ',MEGA_CHAPTER:{GEM:.03,SHINY:.1,POWER:.6,HP:4,EVENT:.075,PITY:{FROM:30,STEP:.005,SHINY_FROM:5,SHINY_STEP:.01}}';
 const save = () => ({
   trainer:{id:'unit',since:123},adv:{unlocked:101,badges:['Maître Kalos']},
   mons:[],team:[],mega:{g:{},s:{},q:{},r:{}},under:{opened:[0,0,0,0,1]}
 });
 
 test('新构建启用进化石保底，旧构建继续沿用原掉率，精英独立校验',()=>{
-  for (const build of [latest, '/bundle/app.f62bce8f30.js']) {
+  for (const build of [latest, '/bundle/app.f62bce8f30.js',current]) {
     const client = clientFor(build);
     assert(client.prediction && client.pity && client.elite && client.modern);
   }
@@ -33,6 +35,53 @@ test('新构建启用进化石保底，旧构建继续沿用原掉率，精英�
   assert.equal(r.s,2);
   assert.equal(scanChapter(chapter,0,sample,false,false).s,undefined);
   assert.deepEqual(streak,[0,0]);
+});
+
+test('v0.6.248 普通第 31 场为 3.5%，闪光第 6 场仍为 4%，提示和预测同源',()=>{
+  const cfg=clientFor(current).config;
+  assert.deepEqual(cfg,chapterConfig(configText));
+  const roll=(_,k,i,col)=>col===0?.8:.037;
+  const scan=b=>scanChapter({key:'test'},30,roll,false,false,[30,5],clientFor(b).config);
+  assert.equal(scan(latest).n,31);
+  assert.equal(scan(current).n,32);
+  assert.equal(scanChapter({key:'test'},5,roll,true,false,[30,5],cfg).s,6);
+  const s=save();
+  s.mega.dry=Object.fromEntries(buildRows(s,current).ch.map(r=>[r.key,{n:30,s:5}]));
+  const rows=buildRows(s,current).ch;
+  const r=rows.find(x=>x.hint.includes('普通首领'));
+  assert.match(r.hint,/掉率 3\.5%/);
+  s.mega.g[r.key]=[1,0];
+  assert.match(buildRows(s,current).ch.find(x=>x.key===r.key).hint,/掉率 4%/);
+});
+
+test('接受合法平衡调整，公式、重复字段、非整数门槛和越界概率均不能当数值使用',()=>{
+  const cfg=chapterConfig(configText.replace('STEP:.005','STEP:2e-3').replace('SHINY:.1','SHINY:.2'));
+  assert.equal(cfg.step,.002);
+  assert.equal(raidStreak({},'test',40,cfg)[1],8);
+  for(const x of ['STEP:1.1','STEP:-.01','STEP:a()','STEP:.01,STEP:.01','STEP:NaN','STEP:.01+1']) {
+    assert.equal(chapterConfig(configText.replace('STEP:.005',x)),null);
+  }
+  assert.equal(chapterConfig(configText.replace('FROM:30','FROM:1.5')),null);
+  const spot=spotConfig('const x=.02,y=20,z={FROM:4,STEP:.003};doCheck()');
+  assert.equal(spot.reference,'const x=.01,y=15,z={FROM:30,STEP:.005};doCheck()');
+  assert.equal(scanSpot({key:'test'},6,(_,k,i,col)=>col===0?.028:.8,false,false,6,spot.values).n,7);
+  assert.equal(spotConfig('const x=.02,y=20,z={FROM:4,STEP:foo()}'),null);
+});
+
+test('独立规则异常只暂停对应来源，共用随机序列异常停止全部预测',()=>{
+  const checks=['save','seed','stones','weather','raidRoll','wildRoll','spotRoll','take','gems'];
+  const hashes={...Object.fromEntries(checks.map(k=>[k,'known'])),...PITY_RULES,rank:'9d1c3a6cdca9e9ac5b9a9dfa'};
+  const flags=(bad,raidConfig=configText)=>{
+    const c=stoneSupport({raidConfig},hashes,new Set(bad));
+    return [c.ch,c.wild,c.spot,c.geodes];
+  };
+  assert.deepEqual(flags([]),[true,true,true,true]);
+  assert.deepEqual(flags([],configText.replace('STEP:.005','STEP:calc()')),[false,true,true,true]);
+  assert.deepEqual(flags(['raidRoll']),[false,true,true,true]);
+  assert.deepEqual(flags(['wildRoll']),[true,false,true,true]);
+  assert.deepEqual(flags(['take']),[true,true,false,true]);
+  assert.deepEqual(flags(['gems']),[true,true,true,false]);
+  assert.deepEqual(flags(['seed']),[false,false,false,false]);
 });
 
 test('普通、闪光保底分别按同色连续未掉次数累加，路卡利欧维持首胜掉落',()=>{
