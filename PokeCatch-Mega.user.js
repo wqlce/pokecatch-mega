@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.18.1
-// @description  只读查看 Mega 石收集进度。按存档试算普通与异色首领的胜率、配队和培养收益，支持全图鉴选材。
+// @version      1.19.0
+// @description  只读查看 Mega 石收集进度。按存档试算传说超级团战、异色首领和精英联盟的胜率、配队和培养收益。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
 // @grant        GM_getValue
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.18.1';
+  const VERSION = '1.19.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -21,7 +21,8 @@
     '/bundle/app.95e43dca13.js': 'v0.6.231',
     '/bundle/app.5718a4349b.js': 'v0.6.232',
     '/bundle/app.b2c3cb2405.js': 'v0.6.233',
-    '/bundle/app.0858e68d80.js': 'v0.6.246'
+    '/bundle/app.0858e68d80.js': 'v0.6.246',
+    '/bundle/app.f62bce8f30.js': 'v0.6.247'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -269,8 +270,18 @@
     clock:'a3a6da9785d22944e7528733', drops:'957f2b2df6f1e3d031438dc6',
     raids:'5ee1c94ceefccdb2366ae220', raidConfig:'98a9e4b3761bff29650f6123'
   };
+  // 两版的团战和周名单逻辑需要成组校验，避免把旧解锁条件套入新存档。
+  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js'];
+  const RAID_CORE={
+    adventure:'141d4c5edf8ceb8591b62dc5',game:'93882602ea9f7b3422077c80',forms:'5b92aa8055b7fa1f77f2e820',
+    rank:'9d1c3a6cdca9e9ac5b9a9dfa',boss:'21c73a2dbbae39939d1f6d9c',clock:PITY_RULES.clock
+  };
+  const WEEKLY_RULES=[
+    {world:'40fc69a7802c99007743c2bb',zones:'41ef81796758b8f957d1889e',megaRaid:'6c1f4f15b113c6627c10dbad'},
+    {world:'bf1e907a63f716e87af8f391',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'}
+  ];
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>[
-    path,{path,label,mode:'known',prediction:true,pity:path==='/bundle/app.0858e68d80.js',geodes:path==='/bundle/app.0858e68d80.js',elite:["95e43dca13","5718a4349b","b2c3cb2405"].includes(path.split('.')[1])}
+    path,{path,label,mode:'known',prediction:true,pity:RAID_BUILDS.includes(path),geodes:RAID_BUILDS.includes(path),modern:RAID_BUILDS.includes(path),elite:["95e43dca13","5718a4349b","b2c3cb2405","0858e68d80","f62bce8f30"].includes(path.split('.')[1])}
   ]));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
   let pendingClient = null;
@@ -295,12 +306,18 @@
     const pity=Object.entries(PITY_RULES).every(([key,digest])=>hashes[key]===digest);
     const prediction=CHECK_GROUPS.prediction.split(' ').every(k=>
       (pity && Object.hasOwn(PITY_RULES,k)) || (CHECKSUMS[k] && !bad.has(k)));
-    const route246=pity && hashes.world==='40fc69a7802c99007743c2bb' &&
+    const route246=WEEKLY_RULES.some(w=>hashes.world===w.world) &&
       hashes.forms==='5b92aa8055b7fa1f77f2e820' && hashes.daily==='e11e8714b34494c16c7d9365';
     const geodes=pity && !bad.has('gems') && hashes.rank==='9d1c3a6cdca9e9ac5b9a9dfa';
-    const elite = passes('shared') && passes('elite');
+    const match=o=>Object.entries(o).every(([k,v])=>hashes[k]===v);
+    const weekly=WEEKLY_RULES.find(match);
+    const modern=!!weekly && match(RAID_CORE);
+    const elite=modern
+      ? (CHECK_GROUPS.shared+' '+CHECK_GROUPS.elite).split(' ').every(k=>
+          Object.hasOwn(RAID_CORE,k)||Object.hasOwn(weekly,k)||!!hashes[k]&&!bad.has(k))
+      : passes('shared') && passes('elite');
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
-    return {label:version?'v'+version:id,mode:'checked',prediction,pity,geodes,route246,elite,changed:[...bad]};
+    return {label:version?'v'+version:id,mode:'checked',prediction,pity,geodes,route246,modern,elite,changed:[...bad]};
   }
 
   async function probeClient(record) {
@@ -449,7 +466,7 @@
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
-  // 以下为 截至 0.6.246 已核实的的章节、路段、图鉴编号和判定条件。
+  // 以下为 截至 0.6.247 已核实的的章节、路段、图鉴编号和判定条件。
 
   const CHAPTERS = [
     {"ch":4,"key":"slowbronite","name":"呆壳兽进化石","where":"关都 · 粉红徽章 · 12-13号道路","when":"rain"},
@@ -1713,13 +1730,13 @@
     if (scene === undefined) scene = clientFor(bundle).prediction ? sceneConditions() : null;
     const {save,raw} = snapshot;
     if (!save) {
-      Elite.sync();
+      Elite.sync(force);
       CACHE = {raw,bundle,hour,scene:JSON.stringify(scene),profile:'',rows:null,notices:new Map()};
       drawPanel('<div class="warn">未读取到有效存档，请先进入游戏。</div>','等待游戏载入');
       return;
     }
     const rows = cachedRows(snapshot,bundle,scene,hour,force);
-    Elite.sync();
+    Elite.sync(force);
     const c=clientState(bundle,save),summary=checkSummary(c);
     const now = Date.now();
     const phase = displayPhase(now,scene);
@@ -1954,6 +1971,47 @@
       }
       return { bonus, dex };
     }
+    // 周二以巴黎自然日为准。只认游戏中出现的首领，不按日期推算服务器的周名单。
+    const paris = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Paris', weekday: 'short' });
+    function raidInfo(s, opt, now, owned, kalos) {
+      const openDay = paris.format(now) === 'Tue';
+      const weekly = D.zones.filter((z) => z.mega);
+      const current = weekly.find((z) => z.id === s.adv.zone?.id) || weekly.find((z) => z.id === opt.weekBoss);
+      const live = openDay && current ? current.id : 0;
+      const enabled = kalos || !!s.megaRaid?.ignoreLock;
+      const raids = weekly.map(({ id, base }) => {
+        const progress = s.elite?.[id];
+        const captured = !!progress?.mc?.caught || progress?.got?.[1] === 'capture';
+        const best = captured ? count((progress?.r || progress)?.t) : 0;
+        const finished = best >= 5 && !!progress?.cx?.caught;
+        const step = !captured ? 7 : best < 5 ? best + 1 : finished ? 0 : 6;
+        const attempts = count(step === 7 ? progress?.mc?.tries : step === 6 ? progress?.cx?.tries : 0);
+        return {
+          id,
+          base,
+          step,
+          attempts,
+          live: id === live,
+          ready: enabled && owned.has(base),
+          need: !owned.has(base),
+        };
+      });
+      return { enabled, live, openDay, raids };
+    }
+    function formOn(forms, now) {
+      // UTC 周一零时的整周编号与游戏的形态轮换相同。
+      const index = Math.floor((Math.floor(now / 86400000) + 3) / 7) - 1;
+      return forms[((index % forms.length) + forms.length) % forms.length];
+    }
+    function formProgress(z, progress, foe, s) {
+      if (!z.forms || !D.modern) return progress?.cx;
+      if (progress?.cxf) return progress.cxf[foe];
+      const prev = progress?.cx;
+      if (!prev) return;
+      const kept = prev.uid && s.mons.find((m) => m.uid === prev.uid)?.id;
+      const previous = z.forms.includes(kept) ? kept : count(prev.won) ? formOn(z.forms, +prev.won) : 0;
+      if (previous === foe) return prev;
+    }
     function read(s, opt = {}) {
       if (!s?.adv || !Array.isArray(s.mons) || !s.mons.length)
         throw Error('尚未读到队伍。请先在游戏里进入冒险，再刷新。');
@@ -2005,46 +2063,83 @@
       }
       if (!mons.length) throw Error('读不到可用宝可梦。请确认已进入游戏并使用支持的版本。');
       const owned = new Set(mons.map((m) => m.id));
+      for (const slot of s.pension?.mons || []) if (slot?.mon) owned.add(+slot.mon.id);
+      for (const slot of s.under?.slots || []) for (const m of slot?.mons || []) if (m) owned.add(+(m.mon || m).id);
       const others = [
         ...(s.pension?.mons || []).map((o) => o.mon),
         ...(s.under?.slots || []).flatMap((o) => o.mons || []),
         s.tradeOut?.mon,
         s.tradeIn?.mon,
+        ...(s.worldOuts || []).map((o) => o?.mon),
         ...(s.mktOut || []).map((o) => o.mon),
       ]
         .filter(Boolean)
         .map((m) => [m.id, !!m.shiny, side(m.reg)]);
       const targets = [],
-        week = Math.floor((Math.floor(now / 86400000) + 3) / 7) - 1;
-      const team = (key) =>
-        (s.eventTeams?.[key]?.length ? s.eventTeams[key] : s.team || [])
-          .map((u) => byUid.get(u))
-          .filter(Number.isInteger);
+        raid = D.modern ? raidInfo(s, opt, now, owned, beat('kalos')) : null;
+      const requested = opt.scope === 'mega' && raid ? +opt.raidId || raid.live : 0;
+      const team = (key, reg) => {
+        const select = (ids) =>
+          (ids || []).map((u) => byUid.get(u)).filter((i) => Number.isInteger(i) && mons[i].side === side(reg));
+        const custom = select(s.eventTeams?.[key]);
+        return custom.length ? custom : select(s.team);
+      };
       const add = (tag, id, reg, best, o) => {
-        const cx = s.elite?.[id]?.cx;
+        const cx = o.progress;
         const chroma =
-          tag === 'zone' && best === 5 && D.chroma?.knobs[o.foe] && !cx?.caught ? (o.mega || cx?.won ? 2 : 1) : 0;
+          tag === 'zone' && best === 5 && D.chroma?.knobs[o.foe] && !cx?.caught
+            ? o.mega || o.drive || cx?.won
+              ? 2
+              : 1
+            : 0;
         if (best >= 5 && !chroma) return;
         if ((opt.scope === 'chroma' && !chroma) || (opt.scope === 'regular' && chroma)) return;
-        if (opt.scope && !['all', 'regular', 'chroma'].includes(opt.scope) && opt.scope !== tag && opt.scope !== reg)
+        if (opt.scope === 'mega' && (!o.mega || id !== requested)) return;
+        if (
+          opt.scope &&
+          !['all', 'regular', 'chroma', 'mega'].includes(opt.scope) &&
+          opt.scope !== tag &&
+          opt.scope !== reg
+        )
           return;
         const name = tag + ':' + id,
           t = chroma ? 5 : best + 1;
+        const { progress, ...fields } = o;
+        const attempts = fields.mcap ? fields.attempts : chroma === 2 ? count(progress?.tries) : 0;
         targets.push({
-          ...o,
+          ...fields,
+          attempts,
           tag,
           reg,
           t,
           id,
           chroma,
-          key: name + '/' + (chroma ? 'cx' + chroma : t),
-          team: team(name),
+          key: name + '/' + (o.mcap ? 'capture' : chroma ? 'cx' + chroma : t),
+          team: team(name, reg),
           side: side(reg),
           night: o.moon ? true : o.when ? o.when === 'night' : night,
         });
       };
       if (unlocked) {
         for (const z of D.zones) {
+          const record = s.elite?.[z.id];
+          if (D.modern && z.forms && !count(s.items?.auroraticket) && !count(s.link?.stash?.items?.auroraticket))
+            continue;
+          if (z.mega && raid) {
+            const r = raid.raids.find((r) => r.id === z.id);
+            if (!r.ready || !r.step || (!r.live && requested !== r.id)) continue;
+            const mcap = r.step === 7;
+            add('zone', z.id, z.reg, mcap ? 0 : r.step - 1, {
+              foe: z.id,
+              mega: true,
+              live: r.live,
+              mcap,
+              attempts: r.attempts,
+              required: z.base,
+              progress: record?.cx,
+            });
+            continue;
+          }
           if (
             z.mega
               ? !beat('kalos') || !owned.has(z.base)
@@ -2053,16 +2148,22 @@
                 : !(caught.has(z.id) && owned.has(z.id))
           )
             continue;
-          const progress = s.elite?.[z.id],
-            best = count((progress?.r || progress)?.t),
-            foe = z.forms ? z.forms[((week % z.forms.length) + z.forms.length) % z.forms.length] : z.id;
+          const best = count((record?.r || record)?.t),
+            foe = z.forms ? formOn(z.forms, now) : z.id;
           add('zone', z.id, z.reg, best, {
             foe,
             when: z.when,
             moon: z.moon,
             mega: z.mega,
             required: z.mega ? z.base : z.forms ? null : z.id,
+            progress: formProgress(z, record, foe, s),
           });
+        }
+        if (D.modern && s.elite?.[649]?.cx?.caught) {
+          for (const z of D.drives) {
+            if (!owned.has(z.id) || !caught.has(z.id)) continue;
+            add('zone', z.id, z.reg, 5, { foe: z.id, required: z.id, drive: true, progress: s.elite?.[z.id]?.cx });
+          }
         }
         for (const k of regions) if (beat(k)) add('league', k, k, count(s.eliteLeague?.[k]?.t), {});
       }
@@ -2079,9 +2180,10 @@
           const n = count(s.mega?.[c]?.[k]?.[0]);
           if (n) wallet[c + '.' + k] = n;
         }
-      targets.sort((a, b) => b.chroma - a.chroma);
+      targets.sort((a, b) => Number(!!b.live) - Number(!!a.live) || b.chroma - a.chroma);
       return {
         targets,
+        raid,
         mons,
         others,
         bonus,
@@ -2147,7 +2249,7 @@
     const eff = (t, d) => d.types.reduce((v, k) => v * (D.chart[t]?.[k] ?? 1), 1);
     function makeArena(p, f) {
       const zone = f.tag === 'zone',
-        z = zone ? D.zones.find((z) => z.id === f.id) : null;
+        z = zone ? D.zones.find((z) => z.id === f.id) || D.drives?.find((z) => z.id === f.id) : null;
       const stages = zone
         ? [
             {
@@ -3177,8 +3279,9 @@
     }
     function agenda(p, opt) {
       if (opt.mode !== 'long') return p.targets;
+      // 普通捕获战与精英Ⅰ阶强度相同。捕获前不把后续精英计入达标收益。
       const forecast = p.targets
-        .filter((f) => f.t < 5)
+        .filter((f) => !f.mcap && f.t < 5)
         .map((f) => ({ ...f, t: f.t + 1, parent: f.key, key: f.tag + ':' + f.id + '/' + (f.t + 1) }));
       if (opt.scope !== 'regular' && D.chroma)
         for (const f of p.targets) {
@@ -3369,6 +3472,7 @@
   // 全图鉴的参考阵容独立于存档。每项轮换形态先在所属挑战内平均，再对各挑战等权汇总。
   function createRoadmap(D, data, engine) {
     const { book, hints, teams, runs, tested } = data;
+    const newer = D.modern ? data.revised : null;
     const names = (id) => D.mons[id].name;
     const slot = (id) =>
       D.mons[id].lg ? (D.mons[id].sp === 'mega' ? 'dual' : 'legend') : D.mons[id].sp === 'mega' ? 'mega' : 'regular';
@@ -3376,13 +3480,14 @@
     const label = (id) => (typeof id === 'number' ? names(id) : engine.label[id] + '联盟');
     const titles = [...new Set(runs.map((r) => r[0]))].map(label);
     // 编号、日夜平均、Ⅲ阶、非异色、精英、联盟、提高至少20点的关数、是否复测、优势对局。
-    const list = data.candidates.map(([id, score, early, plain, zone, league, ahead, reviewed, ...best]) => {
+    const entries = newer ? [...data.candidates, newer.fairy.entry].sort((a, b) => b[1] - a[1]) : data.candidates;
+    const list = entries.map(([id, score, early, plain, zone, league, ahead, reviewed, ...best]) => {
       const m = D.mons[id],
         tier = Number(m.rank[0].split(':')[1]);
       return {
         id,
         name: m.name,
-        cx: data.cxScores?.[id] ?? 0,
+        cx: (newer?.scores || data.cxScores)?.[id] ?? 0,
         score,
         early,
         plain,
@@ -3409,16 +3514,22 @@
         values,
       };
     });
+    if (newer) for (const z of D.drives) fights.push({ ...z, drive: true, foe: z.id, title: label(z.id), chroma: 2 });
     function match(f, count, night) {
       const n = f.foe ? 300 : 164,
         i = ((night ? book.length - 5 : 0) + count - 6) * 2;
-      const values = f.foe && f.chroma ? data.cxRuns[f.foe] : f.values;
+      const values =
+        f.foe && (f.chroma || f.drive)
+          ? (newer?.runs || data.cxRuns)[f.foe]
+          : newer && f.mega && f.t < 5
+            ? newer.tiers[f.foe + '/' + f.t]
+            : f.values;
       return { team: teams[values[i]], win: values[i + 1] / n, n };
     }
     function summary(count, chroma = false) {
       const by = new Map();
       for (const f of fights) {
-        if (chroma && !f.foe) continue;
+        if (chroma ? !f.foe : f.drive) continue;
         const prior = by.get(f.id) || [];
         for (const night of [false, true]) prior.push(match(chroma ? { ...f, chroma: 2 } : f, count, night).win);
         by.set(f.id, prior);
@@ -3583,15 +3694,16 @@
       const night = f.when ? f.when === 'night' : dark;
       const pick = match(f, count, night);
       const { id, foe } = f;
+      const t = newer && f.mega && !f.chroma ? f.t || 5 : 5;
       const challenge = {
         id,
         foe,
-        chroma: foe && f.chroma ? 2 : 0,
+        chroma: foe && (f.chroma || f.drive) ? 2 : 0,
         tag: foe ? 'zone' : 'league',
-        t: 5,
+        t,
         night,
         side: 'all',
-        key: (foe ? 'zone:' + id + '-' + foe : 'league:' + id) + '/5' + (foe && f.chroma ? 'cx' : ''),
+        key: (foe ? 'zone:' + id + '-' + foe : 'league:' + id) + '/' + t + (foe && (f.chroma || f.drive) ? 'cx' : ''),
       };
       const bonus = profile === 'mine' ? p.bonus : Object.fromEntries(Object.keys(D.region).map((k) => [k, 0.2]));
       const state = { auto: true, bonus };
@@ -3634,7 +3746,7 @@
     for (const stone of Object.values(D.stones))
       cxMerit[stone.base] = Math.max(cxMerit[stone.base] || 0, (cxMerit[stone.id] || 0) * 0.96);
     return {
-      cxTrials: data.cxTrials,
+      cxTrials: newer?.n || data.cxTrials,
       cxMerit,
       list,
       book,
@@ -3644,7 +3756,7 @@
       match,
       summary,
       flags,
-      tested,
+      tested: tested + (newer?.fairy.n || 0),
       paths,
       inspect,
       priority,
@@ -3678,6 +3790,7 @@
     const prefKey = 'pcgElitePrefs1',
       dataKey = 'pcgEliteLast1';
     const defaults = {
+      raidId: 0,
       road: true,
       mode: 'long',
       shiny: 'prefer',
@@ -3720,24 +3833,32 @@
     const monName = (m) => (m.sh ? '✦ ' : '') + (db.mons[m.id]?.name || '未知');
     const level = (m) => 'Lv.' + m.lv + ' · ' + grade(m.r) + '阶';
     const name = (f) =>
-      f.chroma
-        ? '✦ ' + db.mons[f.foe].name + (f.chroma === 1 ? ' · 首胜' : ' · 捕获')
-        : (f.tag === 'zone' ? db.mons[f.foe].name : engine.label[f.id] + '联盟') + ' ' + grade(f.t);
+      f.mcap
+        ? db.mons[f.foe].name + ' · 普通捕获'
+        : f.chroma
+          ? '✦ ' + db.mons[f.foe].name + (f.chroma === 1 ? ' · 首胜' : ' · 捕获')
+          : (f.tag === 'zone' ? db.mons[f.foe].name : engine.label[f.id] + '联盟') + ' ' + grade(f.t);
     const find = (k) =>
       view.targets.find((f) => f.key === k) || engine.agenda(view, settings).find((f) => f.key === k);
     const title = (k) => (find(k) ? name(find(k)) : '精英');
     const windows = (f) =>
       f.mega
-        ? '周轮换'
-        : f.moon === 'full'
-          ? '满月'
-          : f.moon === 'new'
-            ? '新月'
-            : f.when === 'night'
-              ? '夜晚'
-              : f.when === 'day'
-                ? '白天'
-                : '';
+        ? f.live
+          ? '本周团战'
+          : f.live === false
+            ? '轮换预演'
+            : '周轮换'
+        : f.id === 386
+          ? '本周形态'
+          : f.moon === 'full'
+            ? '满月'
+            : f.moon === 'new'
+              ? '新月'
+              : f.when === 'night'
+                ? '夜晚'
+                : f.when === 'day'
+                  ? '白天'
+                  : '';
     const button = (k, t, cls = '', more = '') =>
       '<button type="button" data-ep="' + k + '" class="' + cls + '" ' + more + '>' + t + '</button>';
     const pair = (left, right, cls = '') =>
@@ -4113,7 +4234,9 @@
               '长期按Ⅴ阶、100 级、全员异色 +20% 计算，日夜平均。中期按Ⅲ阶、异色 +6%，普通版按Ⅴ阶无异色，均以白天为主，限时关按开放时段。',
             ) +
             note(
-              '异色首领单独比较 68 项挑战，不含联盟。日夜等权，轮换形态在同一关内平均，共 ' +
+              '异色首领单独比较 ' +
+                (db.modern ? 72 : 68) +
+                ' 项挑战，不含联盟。日夜等权，轮换形态在同一关内平均，共 ' +
                 num(atlas.cxTrials) +
                 ' 场。',
             ) +
@@ -4170,15 +4293,7 @@
     }
     function roadSources() {
       const c = clientFor(bundlePath());
-      return (
-        c.elite &&
-        routesOk(c) &&
-        !c.changed?.some((x) =>
-          ['encounters', 'routes', 'tiers', 'wildConfig', 'daily', 'stones', 'drops', 'raids', 'raidConfig'].includes(
-            x,
-          ),
-        )
-      );
+      return c.elite && routesOk(c) && c.prediction;
     }
     const rdPlaces = (id) => (roadSources() ? atlas.places(id, road.p) : []);
     function rdPhase() {
@@ -4280,6 +4395,8 @@
       if (!roadSources()) return note('获取规则有变化，暂不显示地点和条件。', 'warm');
       const h = atlas.hints[id],
         places = rdPlaces(id);
+      if (db.modern && db.drives.some((z) => z.id === id))
+        return note('先捕获异色盖诺赛克特，再持有对应卡带形态，即可挑战该形态的异色捕获战。');
       const flat = places
         .filter((r) => r.open !== null)
         .sort(
@@ -4433,13 +4550,24 @@
       const idOf = (f) => String(f.foe || f.id),
         p = road.p;
       const selected = atlas.fights.find((v) => idOf(v) === road.foe) || atlas.fights[0];
-      const f = selected.foe && road.boss === 'cx' ? { ...selected, chroma: 2 } : selected;
-      const boss = f.foe
-        ? rdField('boss', '首领形态', [
-            ['regular', '普通Ⅴ阶'],
-            ['cx', '异色首领'],
-          ])
-        : '';
+      const tiered = selected.mega && db.modern;
+      const mode = selected.drive ? 'cx' : !tiered && !['regular', 'cx'].includes(road.boss) ? 'regular' : road.boss;
+      road.boss = mode;
+      const f =
+        selected.foe && mode === 'cx'
+          ? { ...selected, chroma: 2 }
+          : tiered
+            ? { ...selected, mcap: mode === 'capture', t: mode === 'capture' ? 1 : Number(mode.slice(1)) || 5 }
+            : selected;
+      const boss = f.drive
+        ? note('卡带形态仅开放异色捕获战。')
+        : f.foe
+          ? rdField('boss', tiered ? '团战阶段' : '首领形态', [
+              ...(tiered ? [['capture', '普通捕获'], ...[1, 2, 3, 4].map((t) => ['t' + t, '精英 ' + grade(t)])] : []),
+              ['regular', tiered ? '精英 Ⅴ' : '普通Ⅴ阶'],
+              ['cx', tiered ? '异色捕获' : '异色首领'],
+            ])
+          : '';
       const enemy = rdField(
         'foe',
         '精英 / 联盟',
@@ -4483,8 +4611,10 @@
             : road.profile === 'plain'
               ? '全员普通版'
               : '全员异色 +20%';
-      const label = windows(f) || (f.id === 386 ? '形态轮换' : '');
-      const title = (f.chroma ? '✦ 异色 ' + f.title : f.title + ' Ⅴ') + (label ? ' · ' + label : '');
+      const label = f.id === 386 ? '形态轮换' : windows(f);
+      const title =
+        (f.chroma ? '✦ 异色 ' + f.title : f.title + (f.mcap ? ' · 普通捕获' : ' ' + grade(f.t || 5))) +
+        (label ? ' · ' + label : '');
       const rates = same ? pct(base.win) : pct(base.win) + ' → ' + pct(pick.win);
       const summary =
         '<div class="ep-card hero">' +
@@ -4729,6 +4859,13 @@
       }
       return (h >>> 0).toString(36) + '.' + (k >>> 0).toString(36);
     }
+    function visibleRaid() {
+      // 仅使用游戏已经展示的周首领，名单未加载时由用户手选预演。
+      const card = document.querySelector('.rh-hb.mr[data-raid-drawer="mega"] .mr-boss');
+      const code = card?.getAttribute('src')?.match(/\/(\d+)\.(?:gif|webp|png)(?:[?#]|$)/)?.[1];
+      const drawer = document.querySelector('[data-mr-go]');
+      return Number(code || drawer?.getAttribute('data-mr-go')) || 0;
+    }
     function snapshot() {
       const s = readSnapshot().save;
       if (!s || !seedOf(s)) throw Error('请先进入游戏，再点刷新。');
@@ -4739,7 +4876,14 @@
         throw Error(
           c.mode === 'checked' && clientFor(b).elite ? '队伍或图鉴数据不完整，已暂停试算' : checkMessage(c, 'elite'),
         );
-      const data = engine.read(s, settings),
+      if (!!db.modern !== !!c.modern) {
+        db = eliteRules(c.modern);
+        engine = createPlanner(db);
+        atlas = null;
+        resetRoad();
+        if (!db.modern && settings.scope === 'mega') settings.scope = 'all';
+      }
+      const data = engine.read(s, { ...settings, weekBoss: db.modern ? visibleRaid() : 0 }),
         owner = fingerprint(seedOf(s));
       const key = fingerprint([VERSION, b, owner, settings, data]);
       return { data, owner, key };
@@ -4764,6 +4908,7 @@
         if (cache?.sig === sig && Array.isArray(cache.result?.rows)) {
           report = cache.result;
           savedAt = cache.time;
+          if (settings.scope === 'mega') tab = 'teams';
         }
       }
     }
@@ -4792,6 +4937,7 @@
         '</div>';
       const scope = field('scope', '关卡范围', [
         ['all', '全部精英'],
+        ...(db.modern ? [['mega', '传说超级团战']] : []),
         ['chroma', '仅异色首领'],
         ['regular', '普通精英与联盟'],
         ['zone', '传说与超级'],
@@ -4834,6 +4980,51 @@
             ));
       return goal + more('范围与资源', controls);
     }
+    function raidPanel() {
+      const group = view.raid;
+      if (!group || !view.unlocked) return '';
+      const focused = settings.scope === 'mega';
+      const r = group.raids.find((t) => t.id === ((focused && settings.raidId) || group.live));
+      const stage = (t) =>
+        t.step === 7 ? '普通捕获' : t.step === 6 ? '异色捕获' : t.step ? '精英 ' + grade(t.step) : '已完成';
+      const when = group.openDay ? '打开游戏活动页识别本周首领，也可手选预演。' : '巴黎时间周二开放，可提前预演。';
+      if (!focused) {
+        if (!group.enabled) return '';
+        const title = r ? '本周 · ' + pokemon(r.id) + ' · ' + stage(r) : '传说超级团战 · 选首领预演';
+        return button('mega-scope', title, 'ep-light');
+      }
+      const list = field('raidId', '团战首领', [
+        [0, group.live ? '本周 · ' + pokemon(group.live) : '自动识别本周首领'],
+        ...group.raids.map((t) => [t.id, pokemon(t.id) + ' · ' + stage(t)]),
+      ]);
+      const message = !group.enabled
+        ? '通关卡洛斯联盟后解锁。'
+        : !r
+          ? when
+          : r.need
+            ? '需持有 ' + pokemon(r.base) + '。'
+            : !r.step
+              ? '已完成普通和异色捕获。'
+              : (r.live ? '本周开放' : '轮换预演') +
+                ' · ' +
+                stage(r) +
+                ([6, 7].includes(r.step) ? ' · 已投 ' + r.attempts + ' 球' : '');
+      const steps = more(
+        '团战怎么打',
+        note('普通捕获 → 精英Ⅰ至Ⅴ → 异色捕获。两次捕获战每胜一场投一球，单球机会 1%。') +
+          note('普通捕获战使用精英Ⅰ阶的战斗参数。捕获成功后再刷新试算。未开放时仅作预演。'),
+      );
+      return (
+        '<div class="ep-card">' +
+        pair('<b>传说超级团战</b>', button('all-scope', '返回全部', 'ep-quiet')) +
+        '<div class="ep-fields" style="grid-template-columns:1fr">' +
+        list +
+        '</div>' +
+        note(message, r?.live && r.ready ? 'ok' : '') +
+        steps +
+        '</div>'
+      );
+    }
     function home() {
       const all = view.mons.length,
         areas = view.targets.length,
@@ -4855,11 +5046,14 @@
       const focus = settings.scope === 'chroma';
       if (view.unlocked && focus && !areas)
         info = '当前没有待挑战的异色首领。先通关普通Ⅴ阶，已捕获的首领会自动移除。';
-      const shortcut = focus
-        ? button('all-scope', '查看全部精英', 'ep-light')
-        : cx
-          ? button('cx-scope', '✦ 专攻异色首领 · ' + cx + ' 关 · 目标 95%', 'ep-light')
-          : '';
+      const shortcut =
+        settings.scope === 'mega'
+          ? ''
+          : focus
+            ? button('all-scope', '查看全部精英', 'ep-light')
+            : cx
+              ? button('cx-scope', '✦ 专攻异色首领 · ' + cx + ' 关 · 目标 95%', 'ep-light')
+              : '';
       const hint =
         settings.mode === 'free'
           ? '用现有仓库找队伍，不考虑任何培养。'
@@ -4874,13 +5068,14 @@
         '<div class="ep-card hero">' +
         meta +
         '</div>' +
+        raidPanel() +
         shortcut +
         options() +
-        note(info || hint, info ? 'warm' : '') +
+        (settings.scope === 'mega' && view.unlocked ? '' : note(info || hint, info ? 'warm' : '')) +
         button('start', '开始试算', 'ep-primary', info ? 'disabled' : '') +
         note(
           focus
-            ? '只计算战斗胜率。首胜解锁捕获战，捕获战每次获胜后有 ' + pct(db.chroma.catch) + ' 机会捕获。'
+            ? '显示战斗胜率。进入捕获阶段后，每次获胜有 ' + pct(db.chroma.catch) + ' 机会捕获。'
             : '只读存档，不换队、不消耗道具。',
         ) +
         dexTable() +
@@ -4977,6 +5172,7 @@
         }
         stale = id !== here.key;
         report = r;
+        if (settings.scope === 'mega') tab = 'teams';
         savedAt = Date.now();
         cacheOK = put(dataKey, { sig: id, result: r, time: savedAt });
         paint();
@@ -5339,17 +5535,36 @@
         if (f.tag === 'zone' && v.win === 0)
           info += note('这轮没试出胜场，平均还剩 ' + pct(1 - v.progress) + ' 血量。');
       }
-      if (f.chroma)
+      if (f.mcap || f.chroma === 2) {
+        const prob = db.chroma.catch,
+          rate = v.win * prob;
         info += note(
-          f.chroma === 1
-            ? '异色首胜后才能进入捕获战。两阶段首领强度相同。'
-            : '捕获战每次获胜后有 ' + pct(db.chroma.catch) + ' 机会捕获。胜率与捕获率分开计算。',
+          '已投 ' +
+            (f.attempts || 0) +
+            ' 球 · 每胜一场投一球，单球捕获率 ' +
+            pct(prob) +
+            '。' +
+            (rate > 0
+              ? '按推荐胜率估算，接下来 100 场至少捕获一次的概率约 ' + pct(1 - Math.pow(1 - rate, 100)) + '。'
+              : ''),
         );
+      }
+      if (f.mcap) info += note('捕获后解锁精英Ⅰ阶，首领强度相同。');
+      if (f.chroma === 1) info += note('异色首胜后才能进入捕获战。两阶段首领强度相同。');
+      const stage = f.chroma
+        ? 'cx'
+        : f.mega && db.modern
+          ? f.mcap
+            ? 'capture'
+            : f.t < 5
+              ? 't' + f.t
+              : 'regular'
+          : 'regular';
       info += button(
         'rd-reference',
-        f.chroma ? '查看异色首领换人参考' : '查看全图鉴Ⅴ阶换人参考',
+        f.mega && db.modern ? '查看团战换人参考' : f.chroma ? '查看异色首领换人参考' : '查看全图鉴Ⅴ阶换人参考',
         'ep-light',
-        'data-id="' + (f.foe || f.id) + '" data-boss="' + (f.chroma ? 'cx' : 'regular') + '"',
+        'data-id="' + (f.foe || f.id) + '" data-boss="' + stage + '"',
       );
       return more(header, info).replace('<details ', '<details data-fight="' + f.key + '" ');
     }
@@ -5366,6 +5581,7 @@
       const future = filter === 'future';
       const list = (future ? report.future.slice() : report.rows.filter(rules[filter])).sort(
         (a, b) =>
+          Number(!!b.f.live) - Number(!!a.f.live) ||
           Number(b.passAfter && !b.passBefore) - Number(a.passAfter && !a.passBefore) ||
           Number(!!b.f.chroma) - Number(!!a.f.chroma) ||
           b.after.win - a.after.win ||
@@ -5440,22 +5656,28 @@
     function results() {
       const r = report;
       const count = r.rows.filter((x) => cutoff(x.after.win) && !cutoff(x.before.win) && critical(x.after)).length;
-      const headline = r.gained
-        ? '培养后新增 ' + r.gained + ' 关达标'
-        : r.futureGain
-          ? '后阶预计新增 ' + r.futureGain + ' 关'
-          : r.steps.length
-            ? '先提升进度'
-            : '先试试现有队伍';
+      const single = settings.scope === 'mega' ? r.rows[0] : null;
+      const metric = (k) => (single ? (single[k].n ? pct(single[k].win) : '—') : r[k]);
+      const headline = single
+        ? name(single.f)
+        : r.gained
+          ? '培养后新增 ' + r.gained + ' 关达标'
+          : r.futureGain
+            ? '后阶预计新增 ' + r.futureGain + ' 关'
+            : r.steps.length
+              ? '先提升进度'
+              : '先试试现有队伍';
       const info =
         '<div class="ep-card hero">' +
         pair('<b>' + headline + '</b>', '<span class="ep-pill">门槛 ' + pct(r.threshold) + '</span>', 'ep-lead') +
         '<div class="ep-stats"><div><b>' +
-        r.current +
+        metric('current') +
         '</b>原阵容</div><div><b>' +
-        r.before +
-        '</b>只换队</div><div><b class="ok">' +
-        r.after +
+        metric('before') +
+        '</b>只换队</div><div><b class="' +
+        (!single || cutoff(single.after.win) ? 'ok' : '') +
+        '">' +
+        metric('after') +
         '</b>培养后</div></div></div>';
       const tabs =
         '<div class="ep-tabs">' +
@@ -5544,6 +5766,10 @@
               ? results()
               : home();
       root.innerHTML = (view && !loading ? roadSwitch() : '') + (problem ? note(text(problem), 'warm') : '') + body;
+      if (report && settings.scope === 'mega' && tab === 'teams' && !road.open && filter === 'all') {
+        const detail = root.querySelector('[data-fight]');
+        if (detail) detail.open = true;
+      }
       root.scrollTop = top;
     }
     function update() {
@@ -5564,6 +5790,14 @@
       if (!target) return;
       const k = target.dataset.ep;
       if (roadClick(k, target)) return;
+      if (k === 'mega-scope') {
+        settings.scope = 'mega';
+        settings.raidId = 0;
+        settings.threshold = 0.95;
+        put(prefKey, settings);
+        update();
+        return;
+      }
       if (k === 'cx-scope' || k === 'all-scope') {
         const cx = k === 'cx-scope';
         settings.scope = cx ? 'chroma' : 'all';
@@ -5638,7 +5872,8 @@
               ? Number(el.value)
               : el.value;
       settings[k] = value;
-      if (k === 'scope' && value === 'chroma') settings.threshold = 0.95;
+      if (k === 'scope' && ['chroma', 'mega'].includes(value)) settings.threshold = 0.95;
+      if (k === 'scope' && value === 'mega') settings.raidId = 0;
       put(prefKey, settings);
       const open = el.closest('details') != null;
       try {
@@ -5649,11 +5884,14 @@
         problem = e.message;
       }
       paint(true);
-      if (open && root.querySelector('details')) root.querySelector('details').open = true;
+      if (open) {
+        const section = root.querySelector('[data-key=scope]')?.closest('details');
+        if (section) section.open = true;
+      }
       root.querySelector('[data-key="' + k + '"]')?.focus({ preventScroll: true });
     }
     let lastCheck = '';
-    function sync() {
+    function sync(force = false) {
       const here = sr.querySelector('.ep');
       const show = VIEW.page === 'elite' && !CFG.folded && CFG.hud;
       bodyEl.hidden = CFG.folded || VIEW.page === 'elite';
@@ -5665,10 +5903,11 @@
         lastCheck = checkKey;
         root = here;
         if (!db) {
-          db = readEliteData();
+          db = eliteRules(status.modern);
           engine = createPlanner(db);
           const stored = get(prefKey) || {};
           settings = { ...defaults, ...stored };
+          if (!db.modern && settings.scope === 'mega') settings.scope = 'all';
           if (!priorities.some((x) => x[0] === stored.shiny)) {
             settings.mode = 'long';
             settings.shiny = 'prefer';
@@ -5692,7 +5931,7 @@
         update();
         return;
       }
-      if (Date.now() - checkedAt < 3500) return;
+      if (!force && Date.now() - checkedAt < 3500) return;
       checkedAt = Date.now();
       let hereData;
       try {
@@ -5722,7 +5961,9 @@
         !report &&
         !loading &&
         hereData.key !== sig &&
-        (!view ||
+        (force ||
+          !view ||
+          JSON.stringify(hereData.data.raid) !== JSON.stringify(view.raid) ||
           hereData.data.targets.length !== view.targets.length ||
           hereData.data.targets.some((f, i) => f.key !== view.targets[i]?.key) ||
           hereData.data.mons.length !== view.mons.length ||
@@ -7400,7 +7641,24 @@
       [103,464,697,445,64602,70031],
       [103,437,445,55501,382,70031],
       [589,464,609,437,64602,72481],
-      [103,589,697,437,64602,72481]],"runs":[[145,145,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],
+      [103,589,697,437,64602,72481],
+      [103,589,464,609,55501,250],
+      [103,589,437,445,64602,70031],
+      [103,697,445,435,64602,70031],
+      [103,589,464,445,382,70031],
+      [103,609,445,435,382,70031],
+      [103,609,445,55501,64602,70031],
+      [103,464,697,445,382,70031],
+      [103,609,697,437,55501,250],
+      [464,609,437,445,250,70031],
+      [103,464,609,437,55501,250],
+      [464,609,697,437,250,70031],
+      [589,609,445,55501,250,72481],
+      [103,464,609,697,437,250],
+      [103,589,609,437,445,250],
+      [103,589,464,609,697,70031],
+      [103,464,609,445,382,70031],
+      [589,464,609,55501,250,72481]],"runs":[[145,145,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300,0,254,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],
       [144,144,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],
       [146,146,0,222,1,246,1,246,2,300,2,300,2,300,2,300,2,300,2,300,0,225,1,251,1,251,2,300,2,300,2,300,2,300,2,300,2,300],
       [150,150,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],
@@ -7476,7 +7734,7 @@
       ["hoenn",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
       ["sinnoh",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
       ["unova",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164],
-      ["kalos",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164]],"cxRuns":{"144":[0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],"145":[0,53,1,279,1,279,44,300,44,300,44,300,44,300,44,300,44,300,0,53,1,279,1,279,44,300,44,300,44,300,44,300,44,300,44,300],"146":[0,168,1,202,1,202,53,300,53,300,53,300,53,300,53,300,53,300,0,172,1,211,1,211,53,300,53,300,53,300,53,300,53,300,53,300],"150":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"151":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"243":[0,5,1,180,7,205,45,238,45,238,72,300,72,300,72,300,72,300,0,4,1,179,7,200,45,236,45,236,72,300,72,300,72,300,72,300],"244":[0,2,0,2,0,2,3,252,3,252,3,252,73,297,73,297,73,297,0,2,0,2,0,2,3,241,3,241,14,274,15,288,15,288,15,288],"245":[0,0,1,2,7,173,11,220,46,268,46,268,74,253,74,253,13,298,0,0,1,5,7,178,11,224,46,269,46,269,46,269,46,269,13,297],"249":[0,273,1,290,1,290,57,298,57,298,57,298,57,298,57,298,57,298,0,281,1,295,1,295,1,295,1,295,1,295,1,295,1,295,1,295],"250":[0,12,0,12,0,12,3,228,54,227,14,253,14,253,55,278,56,288,0,12,0,12,0,12,3,229,54,227,14,256,14,256,55,278,56,288],"251":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"377":[0,0,1,13,7,233,7,233,31,288,31,288,31,288,31,288,31,288,0,0,1,13,7,234,7,234,31,288,31,288,31,288,31,288,31,288],"378":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"379":[0,279,0,279,10,285,10,285,58,291,58,291,58,291,58,291,58,291,0,279,0,279,10,285,10,285,58,291,58,291,58,291,58,291,58,291],"380":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"381":[0,293,0,293,0,293,2,287,2,287,2,287,2,287,2,287,2,287,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297],"382":[0,0,1,0,7,41,45,71,12,105,39,106,39,106,39,106,13,167,0,0,1,0,7,42,45,71,12,105,39,106,39,106,39,106,13,167],"383":[0,40,1,207,7,295,45,289,45,289,45,289,45,289,45,289,45,289,0,43,1,211,7,295,45,289,45,289,45,289,45,289,45,289,45,289],"384":[0,6,1,260,1,260,44,276,71,295,71,295,71,295,71,295,71,295,0,10,1,261,1,261,44,276,86,292,86,292,86,292,86,292,86,292],"385":[0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289],"386":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"480":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"481":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"482":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"483":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"484":[0,226,1,266,10,271,11,290,11,290,11,290,11,290,11,290,11,290,0,226,1,266,10,271,11,290,11,290,11,290,11,290,11,290,11,290],"485":[0,0,0,0,0,0,3,1,3,1,59,189,15,264,60,299,60,299,0,0,0,0,0,0,3,1,3,1,59,189,15,264,60,299,60,299],"486":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"487":[0,239,1,297,1,297,1,297,1,297,1,297,1,297,1,297,1,297,0,215,1,296,1,296,1,296,1,296,1,296,1,296,1,296,1,296],"488":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"491":[0,5,0,5,0,5,0,5,0,5,0,5,0,5,0,5,70,25,0,5,0,5,0,5,0,5,0,5,0,5,0,5,0,5,70,25],"492":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],"494":[0,262,0,262,0,262,2,293,2,293,2,293,2,293,2,293,2,293,0,286,0,286,0,286,3,300,3,300,3,300,3,300,3,300,3,300],"638":[0,271,0,271,10,285,10,285,10,285,10,285,10,285,10,285,10,285,0,271,0,271,10,285,10,285,10,285,10,285,10,285,10,285,10,285],"639":[0,2,1,37,7,268,7,268,16,285,61,292,61,292,61,292,61,292,0,3,1,39,7,268,7,268,16,285,61,292,61,292,61,292,61,292],"640":[0,235,0,235,10,300,10,300,10,300,10,300,10,300,10,300,10,300,0,235,0,235,10,300,10,300,10,300,10,300,10,300,10,300,10,300],"641":[0,274,0,274,0,274,53,298,53,298,53,298,53,298,53,298,53,298,0,278,1,272,1,272,2,300,2,300,2,300,2,300,2,300,2,300],"642":[0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],"643":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],"644":[0,157,1,278,1,278,1,278,1,278,1,278,1,278,1,278,1,278,0,157,1,278,1,278,1,278,1,278,1,278,1,278,1,278,1,278],"645":[0,0,1,166,7,234,7,234,46,252,30,229,30,229,30,229,30,229,0,0,1,166,7,234,7,234,46,252,30,229,30,229,30,229,30,229],"646":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"647":[0,0,0,0,10,49,17,32,62,117,23,180,24,187,24,187,64,202,0,0,0,0,10,50,17,33,62,120,23,180,24,187,24,187,64,202],"648":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"649":[0,39,0,39,10,69,47,75,62,107,19,172,63,296,63,296,63,296,0,36,0,36,10,69,47,75,62,107,19,173,63,296,63,296,63,296],"716":[0,11,0,11,10,201,10,201,65,276,65,276,65,276,65,276,65,276,0,11,0,11,10,201,10,201,65,276,65,276,65,276,65,276,65,276],"717":[0,12,1,33,1,33,29,104,66,139,66,139,66,139,66,139,67,225,0,12,1,33,1,33,29,104,66,139,66,139,66,139,66,139,67,225],"718":[0,0,1,0,7,7,7,7,7,7,26,19,26,19,26,19,26,19,0,0,1,0,7,5,11,9,11,9,26,19,26,19,26,19,26,19],"719":[0,0,0,0,7,0,7,0,31,0,31,0,31,0,33,0,33,0,0,0,0,0,7,0,7,0,31,0,31,0,31,0,33,0,33,0],"720":[0,1,0,1,0,1,34,2,35,17,35,17,35,17,35,17,68,113,0,2,0,2,0,2,2,2,38,19,38,19,38,19,38,19,68,123],"721":[0,0,1,0,7,0,11,0,9,0,39,0,39,0,40,3,69,3,0,0,1,0,7,0,11,0,28,0,39,0,39,0,40,3,69,3],"38601":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"38602":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"38603":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"48701":[0,246,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299,0,234,1,298,1,298,1,298,1,298,1,298,1,298,1,298,1,298],"49201":[0,258,0,258,10,299,10,299,10,299,10,299,10,299,10,299,10,299,0,258,0,258,10,299,10,299,10,299,10,299,10,299,10,299,10,299],"64101":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],"64201":[0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],"64501":[0,0,1,196,7,232,8,239,8,239,8,239,27,257,27,257,27,257,0,0,1,198,7,232,8,239,8,239,26,250,27,257,27,257,27,257],"64601":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"64602":[0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278],"64801":[0,159,0,159,10,289,10,289,10,289,10,289,10,289,10,289,10,289,0,159,0,159,10,289,10,289,10,289,10,289,10,289,10,289,10,289],"71501":[0,7,0,7,10,16,10,16,48,68,48,68,75,170,75,170,75,170,0,8,0,8,10,16,10,16,48,74,48,74,49,190,49,190,49,190],"71502":[0,280,0,280,0,280,0,280,76,300,76,300,76,300,76,300,76,300,0,286,0,286,0,286,2,276,76,300,76,300,76,300,76,300,76,300],"72001":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73801":[0,74,1,156,1,156,57,135,77,235,78,282,78,282,78,282,79,267,0,112,1,194,1,194,1,194,77,265,78,289,78,289,78,289,79,276],"73811":[0,99,1,150,1,150,57,145,77,245,80,269,80,269,80,269,79,277,0,127,1,189,1,189,1,189,87,269,80,286,80,286,80,286,80,286],"73821":[0,0,1,0,7,0,7,0,12,1,12,1,12,1,12,1,12,1,0,0,1,0,7,0,7,0,12,1,12,1,12,1,12,1,12,1],"73831":[0,0,1,0,7,0,7,0,7,0,84,0,84,0,85,22,85,22,0,0,1,0,7,0,7,0,7,0,84,0,84,0,85,22,85,22],"73841":[0,0,1,170,1,170,44,216,66,281,81,272,81,272,81,272,81,272,0,0,1,172,1,172,44,219,66,279,81,273,81,273,81,273,81,273],"77191":[0,0,0,0,7,0,7,0,82,2,82,2,82,2,83,12,83,12,0,0,0,0,7,0,7,0,82,2,82,2,82,2,83,12,83,12]},"cxTrials":8462916,"cxScores":{"1":-0.95,"2":5.9,"3":18.97,"4":-12.93,"5":-11.35,"6":1.64,"7":-12.22,"8":-9.52,"9":-1.85,"10":-12.91,"11":-14.18,"12":5.93,"13":-12.82,"14":-13.36,"15":-7.84,"16":-11.68,"17":-11.03,"18":-6.61,"19":-12.11,"20":-11.43,"21":-10.88,"22":-7.83,"23":-4.85,"24":5.57,"25":-11.22,"26":-4.89,"27":-10.06,"28":-6.88,"29":-7.76,"30":-3.66,"31":11.51,"32":-7.02,"33":-3.98,"34":8.79,"35":-5.42,"36":6.97,"37":-6.1,"38":8.74,"39":-5.92,"40":2.6,"41":-8.27,"42":0.95,"43":-2.94,"44":1.61,"45":11.88,"46":-5.32,"47":1.36,"48":-3.22,"49":5.16,"50":-12.43,"51":-9.98,"52":-13.87,"53":-12.35,"54":-11.42,"55":-7.42,"56":-10.2,"57":-5.62,"58":-9.89,"59":4.43,"60":-6.46,"61":-2.76,"62":13.5,"63":-11.18,"64":-8.55,"65":-5.36,"66":-8.88,"67":-4.54,"68":3.41,"69":-10.05,"70":-9.12,"71":-4.2,"72":-6.18,"73":8.49,"74":-8,"75":-3.7,"76":6.36,"77":-9.24,"78":-5.44,"79":-11.53,"80":6.62,"81":-6.56,"82":1.69,"83":-7.74,"84":-9.63,"85":-5.02,"86":-11.74,"87":-1.75,"88":0.12,"89":20.01,"90":-9.62,"91":0.1,"92":-5.19,"93":-0.21,"94":7.35,"95":-11.03,"96":-1.75,"97":13.65,"98":-10.1,"99":-6.43,"100":-16.2,"101":-13.15,"102":-0.17,"103":21.03,"104":-11.9,"105":-7.45,"106":-3.75,"107":-2.93,"108":-6.77,"109":-4.25,"110":7.54,"111":-4.14,"112":9,"113":-1.47,"114":3.37,"115":-4.59,"116":-10.42,"117":-8.48,"118":-9.01,"119":-3.16,"120":-9.03,"121":2.95,"122":-5.83,"123":-6.18,"124":11.35,"125":-8.35,"126":-0.4,"127":-5.02,"128":-7.69,"129":-13.33,"130":8.2,"131":15.1,"132":-4.74,"133":-11.61,"134":1.9,"135":-6.23,"136":3.37,"137":-10.96,"138":-8.11,"139":-1.12,"140":-8.03,"141":0.42,"142":5.8,"143":10.74,"144":10.12,"145":5.86,"146":8.33,"147":-11.15,"148":-8.93,"149":8.45,"150":16.32,"151":-1.01,"152":-5.87,"153":-1.76,"154":8.21,"155":-12.33,"156":-10.47,"157":-0.8,"158":-10.9,"159":-8.89,"160":0.76,"161":-12.42,"162":-12.45,"163":-5.53,"164":6.57,"165":-10.08,"166":-9.07,"167":-11.01,"168":-7.66,"169":5.2,"170":-7.07,"171":4.75,"172":-12.32,"173":-8.09,"174":-8.7,"175":-9.52,"176":-4.04,"177":-9.86,"178":-3.85,"179":-9.87,"180":-6.03,"181":7.73,"182":11.56,"183":-13.28,"184":-3.82,"185":4.68,"186":10.64,"187":-7.13,"188":-2.91,"189":0.63,"190":-13.2,"191":-11.93,"192":-6.29,"193":-3.62,"194":-7.55,"195":9.41,"196":-5.75,"197":7.14,"198":-7.31,"199":7.55,"200":-5.82,"201":-14.52,"202":-14.12,"203":-9.25,"204":-12.06,"205":-1.43,"206":-9.45,"207":-9.15,"208":4.33,"209":-8.93,"210":-0.45,"211":5.81,"212":7.86,"213":-16.34,"214":4.59,"215":-2.35,"216":-10.91,"217":-1.4,"218":-11.11,"219":-1.71,"220":-10.96,"221":-2.58,"222":-4.54,"223":-11.13,"224":-2.01,"225":-9.44,"226":5.95,"227":-2.22,"228":-9.15,"229":-1.14,"230":3.33,"231":-11.68,"232":-0.3,"233":-6.11,"234":-1.09,"235":-16.57,"236":-12.9,"237":-4.75,"238":-3.51,"239":-14.16,"240":-8.48,"241":-9.15,"242":3.37,"243":-1.29,"244":21.03,"245":7.8,"246":-8.62,"247":-4.31,"248":20.6,"249":19.02,"250":37.92,"251":6.21,"252":-12.24,"253":-11.16,"254":-5.79,"255":-11.69,"256":-6.35,"257":1.76,"258":-9.13,"259":-2.39,"260":11.56,"261":-11.11,"262":-6.54,"263":-13.89,"264":-13.39,"265":-13.18,"266":-13.61,"267":-9.84,"268":-13.61,"269":-3.17,"270":-11.82,"271":-10.14,"272":-3.42,"273":-12.7,"274":-8.54,"275":-0.66,"276":-12.17,"277":-10.53,"278":-8.71,"279":0.82,"280":-7.39,"281":-4.6,"282":17.94,"283":-11.59,"284":-2.62,"285":-3.53,"286":8.34,"287":-12.58,"288":-12.13,"289":10.51,"290":-11.92,"291":-10.71,"292":-9.27,"293":-10.28,"294":-9.46,"295":-2.4,"296":-10.07,"297":2.54,"298":-13.72,"299":-10.7,"300":-8.45,"301":-3.43,"302":-0.47,"303":-4.85,"304":-8.29,"305":-2.09,"306":5.51,"307":-12.74,"308":-10.64,"309":-13.45,"310":-9.74,"311":-11.5,"312":-11.89,"313":-6.17,"314":-13.4,"315":0.46,"316":-4.32,"317":12.64,"318":-9.66,"319":-4.48,"320":-8.14,"321":-0.58,"322":-10.1,"323":1.36,"324":-4.69,"325":-8.09,"326":-0.54,"327":-5.15,"328":-8.27,"329":-7.3,"330":2.82,"331":-9.02,"332":0.82,"333":-6.47,"334":11.43,"335":-7.24,"336":-4.1,"337":10.55,"338":12.48,"339":-11.64,"340":-2.17,"341":-10.27,"342":-1.39,"343":-13.23,"344":-4.08,"345":-6.13,"346":4.84,"347":-9.75,"348":3.63,"349":-14.07,"350":-1.92,"351":-10.54,"352":-8.66,"353":-7.75,"354":2.89,"355":-4.15,"356":10.31,"357":-3.68,"358":-7.87,"359":-2.73,"360":-16.33,"361":-10.54,"362":-3.33,"363":-8.97,"364":-4.14,"365":7.07,"366":-12.16,"367":-4.92,"368":-4.32,"369":9.17,"370":-10.1,"371":-10.49,"372":-7,"373":6.64,"374":-12.59,"375":-4.75,"376":13.98,"377":7.61,"378":14.84,"379":5.28,"380":9.3,"381":10.69,"382":28.36,"383":13.8,"384":17.07,"385":16.78,"386":-3.63,"387":-12.71,"388":-9.66,"389":2.78,"390":-12.59,"391":-8.6,"392":-1.42,"393":-11.74,"394":-9.54,"395":6.99,"396":-11.25,"397":-11.53,"398":-4.58,"399":-12.75,"400":-9.53,"401":-13.62,"402":-4.13,"403":-12.06,"404":-11.11,"405":-2.79,"406":-10.4,"407":7.53,"408":-1.61,"409":14.07,"410":-9.72,"411":0.03,"412":-14.26,"413":-6.61,"414":-3.32,"415":-13.7,"416":9.93,"417":-10.84,"418":-11.83,"419":-6.87,"420":-11.58,"421":-10.33,"422":-12.17,"423":1.25,"424":-9.54,"425":-12.63,"426":-6.49,"427":-12.66,"428":-10.25,"429":-2.05,"430":2.83,"431":-7,"432":-4.27,"433":-11.78,"434":0.11,"435":19.13,"436":2.79,"437":20.52,"438":-8.02,"439":-11.12,"440":-9.88,"441":-4.12,"442":16.97,"443":-9.91,"444":-6.98,"445":9.36,"446":-7.08,"447":-10.69,"448":0.62,"449":-10.53,"450":2.49,"451":-6,"452":11.98,"453":-4.57,"454":6.68,"455":-6.84,"456":-13.36,"457":-11.14,"458":-6.28,"459":-7.34,"460":2,"461":6.65,"462":12.8,"463":3.35,"464":15.39,"465":11.19,"466":-3.67,"467":4.3,"468":6.14,"469":3.8,"470":-5.13,"471":8.37,"472":-3.04,"473":3.19,"474":-7.18,"475":12.59,"476":7.49,"477":17.77,"478":7.02,"479":-5.32,"480":-5.49,"481":-3.13,"482":-6.93,"483":32.82,"484":25.24,"485":20.8,"486":23.42,"487":27.7,"488":-0.69,"489":-3.58,"490":6.91,"491":12.02,"492":6.06,"493":6.06,"494":18.35,"495":-13.08,"496":-12.85,"497":-9.55,"498":-8.79,"499":-1.53,"500":8.73,"501":-11.01,"502":-9.71,"503":-3.28,"504":-8.88,"505":-5.83,"506":-12.93,"507":-11.83,"508":-7.61,"509":-11.53,"510":-7.94,"511":-12.02,"512":-8.67,"513":-13.11,"514":-7.7,"515":-13.09,"516":-9.23,"517":-3.96,"518":15.33,"519":-10.81,"520":-9.51,"521":-3.43,"522":-13.1,"523":-8.82,"524":-9.16,"525":-4.7,"526":8.11,"527":-12.91,"528":-11.48,"529":-10.63,"530":7.98,"531":-10.73,"532":-8.33,"533":-3.71,"534":4.73,"535":-9.48,"536":-7.13,"537":3.91,"538":-1.9,"539":-3.7,"540":-11.51,"541":-11.06,"542":-6.42,"543":-8.29,"544":-4.09,"545":2.69,"546":-5.7,"547":5.97,"548":-4.88,"549":6.32,"550":-5.25,"551":-9.05,"552":-7.63,"553":5.85,"554":-7.46,"555":2.41,"556":-6.05,"557":-10.1,"558":-0.12,"559":-2.66,"560":10.13,"561":7.35,"562":-8.26,"563":5.85,"564":-5.84,"565":2.98,"566":-6.37,"567":2.35,"568":-3.32,"569":11.39,"570":-10.91,"571":-6.71,"572":-8.25,"573":-1.98,"574":-5.86,"575":-0.91,"576":8.88,"577":-10.01,"578":-7.11,"579":1.71,"580":-11.48,"581":-4.81,"582":-9.29,"583":-6.79,"584":2.86,"585":-11.76,"586":-6.44,"587":-12.9,"588":-10.17,"589":19.86,"590":-1.9,"591":12.56,"592":-8.1,"593":5.02,"594":-9.49,"595":-11.76,"596":-8.32,"597":-11.43,"598":7.45,"599":-11.65,"600":-4.97,"601":-2.42,"602":-14.34,"603":-7.98,"604":0.1,"605":-12.21,"606":-2.4,"607":-2.28,"608":1.38,"609":17.4,"610":-9.45,"611":-6.68,"612":2.12,"613":-9.69,"614":4.63,"615":5.16,"616":-14,"617":-2.09,"618":0.99,"619":-9.04,"620":-3.74,"621":3.34,"622":-7.43,"623":9.56,"624":-6.73,"625":8.01,"626":1.86,"627":-9.9,"628":0.43,"629":-8.95,"630":0.7,"631":-4.48,"632":-3.62,"633":-9.41,"634":-4.64,"635":10.22,"636":-7.79,"637":8.28,"638":0.31,"639":9.61,"640":0.97,"641":-0.14,"642":0.06,"643":31.48,"644":24.69,"645":8.64,"646":19.27,"647":9.22,"648":18.2,"649":10.55,"650":-11.63,"651":-10.05,"652":1.12,"653":-7.8,"654":-2.58,"655":17.51,"656":-12.62,"657":-11.72,"658":-2.17,"659":-13.23,"660":-11.37,"661":-11.96,"662":-8.66,"663":-4.12,"664":-13.65,"665":-13.52,"666":-5.28,"667":-11.89,"668":-5.13,"669":-11.19,"670":-9.92,"671":1.58,"672":-10.79,"673":-1,"674":-8.14,"675":9.34,"676":-13.11,"677":-14.42,"678":-13.31,"679":-7.34,"680":1.25,"681":-0.4,"682":-5.21,"683":4.43,"684":-12.13,"685":-7.38,"686":-4,"687":14.24,"688":-9.57,"689":3.9,"690":-1.54,"691":11.93,"692":-11.91,"693":0.94,"694":-13.21,"695":-7.63,"696":-4.88,"697":9.8,"698":-6.11,"699":6.46,"700":1.02,"701":-2.49,"702":-8.04,"703":-2.39,"704":-11.29,"705":-6.74,"706":5.52,"707":-1.09,"708":-3.1,"709":13.79,"710":-9.08,"711":0.17,"712":-10.19,"713":-1.22,"714":-10.22,"715":3.11,"716":19.94,"717":26.01,"718":5.2,"719":13.77,"720":11.1,"721":11.23,"17201":-12.32,"20101":-14.52,"20102":-14.52,"20103":-14.52,"20104":-14.52,"20105":-14.52,"20106":-14.52,"20107":-14.52,"20108":-14.52,"20109":-14.52,"20110":-14.52,"20111":-14.52,"20112":-14.52,"20113":-14.52,"20114":-14.52,"20115":-14.52,"20116":-14.52,"20117":-14.52,"20118":-14.52,"20119":-14.52,"20120":-14.52,"20121":-14.52,"20122":-14.52,"20123":-14.52,"20124":-14.52,"20125":-14.52,"20126":-14.52,"20127":-14.52,"35101":-6.56,"35102":-7.48,"35103":-6.24,"38601":-6.06,"38602":-2.83,"38603":-6.64,"41201":-14.26,"41202":-14.26,"41301":-11.22,"41302":-4.88,"42101":-10.44,"42201":-12.17,"42301":1.28,"47901":3.59,"47902":2.47,"47903":4.05,"47904":-1.08,"47905":-1.34,"48701":28.64,"49201":2.71,"49301":12.91,"49302":12.92,"49303":7.3,"49304":13.81,"49305":16.16,"49306":6.09,"49307":8.38,"49308":10.94,"49309":9.99,"49310":11.37,"49311":13.53,"49312":15.85,"49313":17.77,"49314":11.69,"49315":17.89,"49316":18.55,"52101":-3.57,"55001":-5.25,"55501":21.67,"58501":-11.76,"58502":-11.76,"58503":-11.76,"58601":-6.48,"58602":-6.48,"58603":-6.48,"59201":-8.1,"59301":4.79,"64101":-1.22,"64201":1.67,"64501":12.11,"64601":29.04,"64602":35.82,"64801":9.68,"64901":11.87,"64902":10.42,"64903":12.99,"64904":17.08,"66601":-4.67,"66602":-4.67,"66603":-4.67,"66604":-4.67,"66605":-4.67,"66606":-4.67,"66607":-4.67,"66608":-4.67,"66609":-4.67,"66610":-4.67,"66611":-4.67,"66612":-4.67,"66613":-4.67,"66614":-4.67,"66615":-4.67,"66616":-4.67,"66617":-4.67,"66618":-4.67,"66619":-4.67,"66801":-5.06,"66901":-11.19,"66902":-11.19,"66903":-11.19,"66904":-11.19,"67001":-9.92,"67002":-9.92,"67003":-9.92,"67004":-9.92,"67101":1.53,"67102":1.53,"67103":1.53,"67104":1.53,"67601":-13.11,"67602":-13.11,"67603":-13.11,"67604":-13.11,"67605":-13.11,"67606":-13.11,"67607":-13.11,"67608":-13.11,"67609":-13.11,"67801":-13.31,"68101":2.73,"70031":28.18,"70061":12.21,"70062":14.54,"70091":8.28,"70151":-1.7,"70181":1.18,"70651":1.72,"70801":16.16,"70941":16.22,"71001":-9.72,"71002":-9.22,"71003":-9.27,"71101":-1.36,"71102":1.89,"71103":5.58,"71151":7.41,"71271":7.44,"71301":27.11,"71421":15.57,"71501":21.93,"71502":23.94,"71811":22.48,"72001":12.64,"72081":21.66,"72121":18.21,"72141":20.1,"72291":10.45,"72481":31.56,"72541":4.69,"72571":10.25,"72601":22.81,"72821":24.54,"73021":10.77,"73031":5.62,"73061":14.06,"73081":-5.51,"73101":-3.14,"73191":3.29,"73231":15.02,"73341":24.67,"73541":13.98,"73591":0.98,"73621":3.3,"73731":13.91,"73761":21.46,"73801":23.24,"73811":21.84,"73821":37.46,"73831":27.51,"73841":26.33,"74281":2.71,"74451":22.34,"74481":6.91,"74601":17.08,"74751":18,"75311":1.8,"77191":20.1,"90025":-14.06,"90225":-14.06}};}
+      ["kalos",0,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164,0,164]],"cxRuns":{"144":[0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],"145":[0,53,1,279,1,279,44,300,44,300,44,300,44,300,44,300,44,300,0,53,1,279,1,279,44,300,44,300,44,300,44,300,44,300,44,300],"146":[0,168,1,202,1,202,53,300,53,300,53,300,53,300,53,300,53,300,0,172,1,211,1,211,53,300,53,300,53,300,53,300,53,300,53,300],"150":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"151":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"243":[0,5,1,180,7,205,45,238,45,238,72,300,72,300,72,300,72,300,0,4,1,179,7,200,45,236,45,236,72,300,72,300,72,300,72,300],"244":[0,2,0,2,0,2,3,252,3,252,3,252,73,297,73,297,73,297,0,2,0,2,0,2,3,241,3,241,14,274,15,288,15,288,15,288],"245":[0,0,1,2,7,173,11,220,46,268,46,268,74,253,74,253,13,298,0,0,1,5,7,178,11,224,46,269,46,269,46,269,46,269,13,297],"249":[0,273,1,290,1,290,57,298,57,298,57,298,57,298,57,298,57,298,0,281,1,295,1,295,1,295,1,295,1,295,1,295,1,295,1,295],"250":[0,12,0,12,0,12,3,228,54,227,14,253,14,253,55,278,56,288,0,12,0,12,0,12,3,229,54,227,14,256,14,256,55,278,56,288],"251":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"377":[0,0,1,13,7,233,7,233,31,288,31,288,31,288,31,288,31,288,0,0,1,13,7,234,7,234,31,288,31,288,31,288,31,288,31,288],"378":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"379":[0,279,0,279,10,285,10,285,58,291,58,291,58,291,58,291,58,291,0,279,0,279,10,285,10,285,58,291,58,291,58,291,58,291,58,291],"380":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"381":[0,293,0,293,0,293,2,287,2,287,2,287,2,287,2,287,2,287,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297],"382":[0,0,1,0,7,41,45,71,12,105,39,106,39,106,39,106,13,167,0,0,1,0,7,42,45,71,12,105,39,106,39,106,39,106,13,167],"383":[0,40,1,207,7,295,45,289,45,289,45,289,45,289,45,289,45,289,0,43,1,211,7,295,45,289,45,289,45,289,45,289,45,289,45,289],"384":[0,6,1,260,1,260,44,276,71,295,71,295,71,295,71,295,71,295,0,10,1,261,1,261,44,276,86,292,86,292,86,292,86,292,86,292],"385":[0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289],"386":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"480":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"481":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"482":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"483":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"484":[0,226,1,266,10,271,11,290,11,290,11,290,11,290,11,290,11,290,0,226,1,266,10,271,11,290,11,290,11,290,11,290,11,290,11,290],"485":[0,0,0,0,0,0,3,1,3,1,59,189,15,264,60,299,60,299,0,0,0,0,0,0,3,1,3,1,59,189,15,264,60,299,60,299],"486":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"487":[0,239,1,297,1,297,1,297,1,297,1,297,1,297,1,297,1,297,0,215,1,296,1,296,1,296,1,296,1,296,1,296,1,296,1,296],"488":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"491":[0,5,0,5,0,5,0,5,0,5,0,5,0,5,0,5,70,25,0,5,0,5,0,5,0,5,0,5,0,5,0,5,0,5,70,25],"492":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],"494":[0,262,0,262,0,262,2,293,2,293,2,293,2,293,2,293,2,293,0,286,0,286,0,286,3,300,3,300,3,300,3,300,3,300,3,300],"638":[0,271,0,271,10,285,10,285,10,285,10,285,10,285,10,285,10,285,0,271,0,271,10,285,10,285,10,285,10,285,10,285,10,285,10,285],"639":[0,2,1,37,7,268,7,268,16,285,61,292,61,292,61,292,61,292,0,3,1,39,7,268,7,268,16,285,61,292,61,292,61,292,61,292],"640":[0,235,0,235,10,300,10,300,10,300,10,300,10,300,10,300,10,300,0,235,0,235,10,300,10,300,10,300,10,300,10,300,10,300,10,300],"641":[0,274,0,274,0,274,53,298,53,298,53,298,53,298,53,298,53,298,0,278,1,272,1,272,2,300,2,300,2,300,2,300,2,300,2,300],"642":[0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],"643":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],"644":[0,157,1,278,1,278,1,278,1,278,1,278,1,278,1,278,1,278,0,157,1,278,1,278,1,278,1,278,1,278,1,278,1,278,1,278],"645":[0,0,1,166,7,234,7,234,46,252,30,229,30,229,30,229,30,229,0,0,1,166,7,234,7,234,46,252,30,229,30,229,30,229,30,229],"646":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"647":[0,0,0,0,10,49,17,32,62,117,23,180,24,187,24,187,64,202,0,0,0,0,10,50,17,33,62,120,23,180,24,187,24,187,64,202],"648":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"649":[0,39,0,39,10,69,47,75,62,107,19,172,63,296,63,296,63,296,0,36,0,36,10,69,47,75,62,107,19,173,63,296,63,296,63,296],"716":[0,11,0,11,10,201,10,201,65,276,65,276,65,276,65,276,65,276,0,11,0,11,10,201,10,201,65,276,65,276,65,276,65,276,65,276],"717":[0,12,1,33,1,33,29,104,66,139,66,139,66,139,66,139,67,225,0,12,1,33,1,33,29,104,66,139,66,139,66,139,66,139,67,225],"718":[0,0,1,0,7,7,7,7,7,7,26,19,26,19,26,19,26,19,0,0,1,0,7,5,11,9,11,9,26,19,26,19,26,19,26,19],"719":[0,0,0,0,7,0,7,0,31,0,31,0,31,0,33,0,33,0,0,0,0,0,7,0,7,0,31,0,31,0,31,0,33,0,33,0],"720":[0,1,0,1,0,1,34,2,35,17,35,17,35,17,35,17,68,113,0,2,0,2,0,2,2,2,38,19,38,19,38,19,38,19,68,123],"721":[0,0,1,0,7,0,11,0,9,0,39,0,39,0,40,3,69,3,0,0,1,0,7,0,11,0,28,0,39,0,39,0,40,3,69,3],"38601":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"38602":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"38603":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"48701":[0,246,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299,0,234,1,298,1,298,1,298,1,298,1,298,1,298,1,298,1,298],"49201":[0,258,0,258,10,299,10,299,10,299,10,299,10,299,10,299,10,299,0,258,0,258,10,299,10,299,10,299,10,299,10,299,10,299,10,299],"64101":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],"64201":[0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],"64501":[0,0,1,196,7,232,8,239,8,239,8,239,27,257,27,257,27,257,0,0,1,198,7,232,8,239,8,239,26,250,27,257,27,257,27,257],"64601":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"64602":[0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278],"64801":[0,159,0,159,10,289,10,289,10,289,10,289,10,289,10,289,10,289,0,159,0,159,10,289,10,289,10,289,10,289,10,289,10,289,10,289],"71501":[0,7,0,7,10,16,10,16,48,68,48,68,75,170,75,170,75,170,0,8,0,8,10,16,10,16,48,74,48,74,49,190,49,190,49,190],"71502":[0,280,0,280,0,280,0,280,76,300,76,300,76,300,76,300,76,300,0,286,0,286,0,286,2,276,76,300,76,300,76,300,76,300,76,300],"72001":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73801":[0,74,1,156,1,156,57,135,77,235,78,282,78,282,78,282,79,267,0,112,1,194,1,194,1,194,77,265,78,289,78,289,78,289,79,276],"73811":[0,99,1,150,1,150,57,145,77,245,80,269,80,269,80,269,79,277,0,127,1,189,1,189,1,189,87,269,80,286,80,286,80,286,80,286],"73821":[0,0,1,0,7,0,7,0,12,1,12,1,12,1,12,1,12,1,0,0,1,0,7,0,7,0,12,1,12,1,12,1,12,1,12,1],"73831":[0,0,1,0,7,0,7,0,7,0,84,0,84,0,85,22,85,22,0,0,1,0,7,0,7,0,7,0,84,0,84,0,85,22,85,22],"73841":[0,0,1,170,1,170,44,216,66,281,81,272,81,272,81,272,81,272,0,0,1,172,1,172,44,219,66,279,81,273,81,273,81,273,81,273],"77191":[0,0,0,0,7,0,7,0,82,2,82,2,82,2,83,12,83,12,0,0,0,0,7,0,7,0,82,2,82,2,82,2,83,12,83,12]},"cxTrials":8462916,"cxScores":{"1":-0.95,"2":5.9,"3":18.97,"4":-12.93,"5":-11.35,"6":1.64,"7":-12.22,"8":-9.52,"9":-1.85,"10":-12.91,"11":-14.18,"12":5.93,"13":-12.82,"14":-13.36,"15":-7.84,"16":-11.68,"17":-11.03,"18":-6.61,"19":-12.11,"20":-11.43,"21":-10.88,"22":-7.83,"23":-4.85,"24":5.57,"25":-11.22,"26":-4.89,"27":-10.06,"28":-6.88,"29":-7.76,"30":-3.66,"31":11.51,"32":-7.02,"33":-3.98,"34":8.79,"35":-5.42,"36":6.97,"37":-6.1,"38":8.74,"39":-5.92,"40":2.6,"41":-8.27,"42":0.95,"43":-2.94,"44":1.61,"45":11.88,"46":-5.32,"47":1.36,"48":-3.22,"49":5.16,"50":-12.43,"51":-9.98,"52":-13.87,"53":-12.35,"54":-11.42,"55":-7.42,"56":-10.2,"57":-5.62,"58":-9.89,"59":4.43,"60":-6.46,"61":-2.76,"62":13.5,"63":-11.18,"64":-8.55,"65":-5.36,"66":-8.88,"67":-4.54,"68":3.41,"69":-10.05,"70":-9.12,"71":-4.2,"72":-6.18,"73":8.49,"74":-8,"75":-3.7,"76":6.36,"77":-9.24,"78":-5.44,"79":-11.53,"80":6.62,"81":-6.56,"82":1.69,"83":-7.74,"84":-9.63,"85":-5.02,"86":-11.74,"87":-1.75,"88":0.12,"89":20.01,"90":-9.62,"91":0.1,"92":-5.19,"93":-0.21,"94":7.35,"95":-11.03,"96":-1.75,"97":13.65,"98":-10.1,"99":-6.43,"100":-16.2,"101":-13.15,"102":-0.17,"103":21.03,"104":-11.9,"105":-7.45,"106":-3.75,"107":-2.93,"108":-6.77,"109":-4.25,"110":7.54,"111":-4.14,"112":9,"113":-1.47,"114":3.37,"115":-4.59,"116":-10.42,"117":-8.48,"118":-9.01,"119":-3.16,"120":-9.03,"121":2.95,"122":-5.83,"123":-6.18,"124":11.35,"125":-8.35,"126":-0.4,"127":-5.02,"128":-7.69,"129":-13.33,"130":8.2,"131":15.1,"132":-4.74,"133":-11.61,"134":1.9,"135":-6.23,"136":3.37,"137":-10.96,"138":-8.11,"139":-1.12,"140":-8.03,"141":0.42,"142":5.8,"143":10.74,"144":10.12,"145":5.86,"146":8.33,"147":-11.15,"148":-8.93,"149":8.45,"150":16.32,"151":-1.01,"152":-5.87,"153":-1.76,"154":8.21,"155":-12.33,"156":-10.47,"157":-0.8,"158":-10.9,"159":-8.89,"160":0.76,"161":-12.42,"162":-12.45,"163":-5.53,"164":6.57,"165":-10.08,"166":-9.07,"167":-11.01,"168":-7.66,"169":5.2,"170":-7.07,"171":4.75,"172":-12.32,"173":-8.09,"174":-8.7,"175":-9.52,"176":-4.04,"177":-9.86,"178":-3.85,"179":-9.87,"180":-6.03,"181":7.73,"182":11.56,"183":-13.28,"184":-3.82,"185":4.68,"186":10.64,"187":-7.13,"188":-2.91,"189":0.63,"190":-13.2,"191":-11.93,"192":-6.29,"193":-3.62,"194":-7.55,"195":9.41,"196":-5.75,"197":7.14,"198":-7.31,"199":7.55,"200":-5.82,"201":-14.52,"202":-14.12,"203":-9.25,"204":-12.06,"205":-1.43,"206":-9.45,"207":-9.15,"208":4.33,"209":-8.93,"210":-0.45,"211":5.81,"212":7.86,"213":-16.34,"214":4.59,"215":-2.35,"216":-10.91,"217":-1.4,"218":-11.11,"219":-1.71,"220":-10.96,"221":-2.58,"222":-4.54,"223":-11.13,"224":-2.01,"225":-9.44,"226":5.95,"227":-2.22,"228":-9.15,"229":-1.14,"230":3.33,"231":-11.68,"232":-0.3,"233":-6.11,"234":-1.09,"235":-16.57,"236":-12.9,"237":-4.75,"238":-3.51,"239":-14.16,"240":-8.48,"241":-9.15,"242":3.37,"243":-1.29,"244":21.03,"245":7.8,"246":-8.62,"247":-4.31,"248":20.6,"249":19.02,"250":37.92,"251":6.21,"252":-12.24,"253":-11.16,"254":-5.79,"255":-11.69,"256":-6.35,"257":1.76,"258":-9.13,"259":-2.39,"260":11.56,"261":-11.11,"262":-6.54,"263":-13.89,"264":-13.39,"265":-13.18,"266":-13.61,"267":-9.84,"268":-13.61,"269":-3.17,"270":-11.82,"271":-10.14,"272":-3.42,"273":-12.7,"274":-8.54,"275":-0.66,"276":-12.17,"277":-10.53,"278":-8.71,"279":0.82,"280":-7.39,"281":-4.6,"282":17.94,"283":-11.59,"284":-2.62,"285":-3.53,"286":8.34,"287":-12.58,"288":-12.13,"289":10.51,"290":-11.92,"291":-10.71,"292":-9.27,"293":-10.28,"294":-9.46,"295":-2.4,"296":-10.07,"297":2.54,"298":-13.72,"299":-10.7,"300":-8.45,"301":-3.43,"302":-0.47,"303":-4.85,"304":-8.29,"305":-2.09,"306":5.51,"307":-12.74,"308":-10.64,"309":-13.45,"310":-9.74,"311":-11.5,"312":-11.89,"313":-6.17,"314":-13.4,"315":0.46,"316":-4.32,"317":12.64,"318":-9.66,"319":-4.48,"320":-8.14,"321":-0.58,"322":-10.1,"323":1.36,"324":-4.69,"325":-8.09,"326":-0.54,"327":-5.15,"328":-8.27,"329":-7.3,"330":2.82,"331":-9.02,"332":0.82,"333":-6.47,"334":11.43,"335":-7.24,"336":-4.1,"337":10.55,"338":12.48,"339":-11.64,"340":-2.17,"341":-10.27,"342":-1.39,"343":-13.23,"344":-4.08,"345":-6.13,"346":4.84,"347":-9.75,"348":3.63,"349":-14.07,"350":-1.92,"351":-10.54,"352":-8.66,"353":-7.75,"354":2.89,"355":-4.15,"356":10.31,"357":-3.68,"358":-7.87,"359":-2.73,"360":-16.33,"361":-10.54,"362":-3.33,"363":-8.97,"364":-4.14,"365":7.07,"366":-12.16,"367":-4.92,"368":-4.32,"369":9.17,"370":-10.1,"371":-10.49,"372":-7,"373":6.64,"374":-12.59,"375":-4.75,"376":13.98,"377":7.61,"378":14.84,"379":5.28,"380":9.3,"381":10.69,"382":28.36,"383":13.8,"384":17.07,"385":16.78,"386":-3.63,"387":-12.71,"388":-9.66,"389":2.78,"390":-12.59,"391":-8.6,"392":-1.42,"393":-11.74,"394":-9.54,"395":6.99,"396":-11.25,"397":-11.53,"398":-4.58,"399":-12.75,"400":-9.53,"401":-13.62,"402":-4.13,"403":-12.06,"404":-11.11,"405":-2.79,"406":-10.4,"407":7.53,"408":-1.61,"409":14.07,"410":-9.72,"411":0.03,"412":-14.26,"413":-6.61,"414":-3.32,"415":-13.7,"416":9.93,"417":-10.84,"418":-11.83,"419":-6.87,"420":-11.58,"421":-10.33,"422":-12.17,"423":1.25,"424":-9.54,"425":-12.63,"426":-6.49,"427":-12.66,"428":-10.25,"429":-2.05,"430":2.83,"431":-7,"432":-4.27,"433":-11.78,"434":0.11,"435":19.13,"436":2.79,"437":20.52,"438":-8.02,"439":-11.12,"440":-9.88,"441":-4.12,"442":16.97,"443":-9.91,"444":-6.98,"445":9.36,"446":-7.08,"447":-10.69,"448":0.62,"449":-10.53,"450":2.49,"451":-6,"452":11.98,"453":-4.57,"454":6.68,"455":-6.84,"456":-13.36,"457":-11.14,"458":-6.28,"459":-7.34,"460":2,"461":6.65,"462":12.8,"463":3.35,"464":15.39,"465":11.19,"466":-3.67,"467":4.3,"468":6.14,"469":3.8,"470":-5.13,"471":8.37,"472":-3.04,"473":3.19,"474":-7.18,"475":12.59,"476":7.49,"477":17.77,"478":7.02,"479":-5.32,"480":-5.49,"481":-3.13,"482":-6.93,"483":32.82,"484":25.24,"485":20.8,"486":23.42,"487":27.7,"488":-0.69,"489":-3.58,"490":6.91,"491":12.02,"492":6.06,"493":6.06,"494":18.35,"495":-13.08,"496":-12.85,"497":-9.55,"498":-8.79,"499":-1.53,"500":8.73,"501":-11.01,"502":-9.71,"503":-3.28,"504":-8.88,"505":-5.83,"506":-12.93,"507":-11.83,"508":-7.61,"509":-11.53,"510":-7.94,"511":-12.02,"512":-8.67,"513":-13.11,"514":-7.7,"515":-13.09,"516":-9.23,"517":-3.96,"518":15.33,"519":-10.81,"520":-9.51,"521":-3.43,"522":-13.1,"523":-8.82,"524":-9.16,"525":-4.7,"526":8.11,"527":-12.91,"528":-11.48,"529":-10.63,"530":7.98,"531":-10.73,"532":-8.33,"533":-3.71,"534":4.73,"535":-9.48,"536":-7.13,"537":3.91,"538":-1.9,"539":-3.7,"540":-11.51,"541":-11.06,"542":-6.42,"543":-8.29,"544":-4.09,"545":2.69,"546":-5.7,"547":5.97,"548":-4.88,"549":6.32,"550":-5.25,"551":-9.05,"552":-7.63,"553":5.85,"554":-7.46,"555":2.41,"556":-6.05,"557":-10.1,"558":-0.12,"559":-2.66,"560":10.13,"561":7.35,"562":-8.26,"563":5.85,"564":-5.84,"565":2.98,"566":-6.37,"567":2.35,"568":-3.32,"569":11.39,"570":-10.91,"571":-6.71,"572":-8.25,"573":-1.98,"574":-5.86,"575":-0.91,"576":8.88,"577":-10.01,"578":-7.11,"579":1.71,"580":-11.48,"581":-4.81,"582":-9.29,"583":-6.79,"584":2.86,"585":-11.76,"586":-6.44,"587":-12.9,"588":-10.17,"589":19.86,"590":-1.9,"591":12.56,"592":-8.1,"593":5.02,"594":-9.49,"595":-11.76,"596":-8.32,"597":-11.43,"598":7.45,"599":-11.65,"600":-4.97,"601":-2.42,"602":-14.34,"603":-7.98,"604":0.1,"605":-12.21,"606":-2.4,"607":-2.28,"608":1.38,"609":17.4,"610":-9.45,"611":-6.68,"612":2.12,"613":-9.69,"614":4.63,"615":5.16,"616":-14,"617":-2.09,"618":0.99,"619":-9.04,"620":-3.74,"621":3.34,"622":-7.43,"623":9.56,"624":-6.73,"625":8.01,"626":1.86,"627":-9.9,"628":0.43,"629":-8.95,"630":0.7,"631":-4.48,"632":-3.62,"633":-9.41,"634":-4.64,"635":10.22,"636":-7.79,"637":8.28,"638":0.31,"639":9.61,"640":0.97,"641":-0.14,"642":0.06,"643":31.48,"644":24.69,"645":8.64,"646":19.27,"647":9.22,"648":18.2,"649":10.55,"650":-11.63,"651":-10.05,"652":1.12,"653":-7.8,"654":-2.58,"655":17.51,"656":-12.62,"657":-11.72,"658":-2.17,"659":-13.23,"660":-11.37,"661":-11.96,"662":-8.66,"663":-4.12,"664":-13.65,"665":-13.52,"666":-5.28,"667":-11.89,"668":-5.13,"669":-11.19,"670":-9.92,"671":1.58,"672":-10.79,"673":-1,"674":-8.14,"675":9.34,"676":-13.11,"677":-14.42,"678":-13.31,"679":-7.34,"680":1.25,"681":-0.4,"682":-5.21,"683":4.43,"684":-12.13,"685":-7.38,"686":-4,"687":14.24,"688":-9.57,"689":3.9,"690":-1.54,"691":11.93,"692":-11.91,"693":0.94,"694":-13.21,"695":-7.63,"696":-4.88,"697":9.8,"698":-6.11,"699":6.46,"700":1.02,"701":-2.49,"702":-8.04,"703":-2.39,"704":-11.29,"705":-6.74,"706":5.52,"707":-1.09,"708":-3.1,"709":13.79,"710":-9.08,"711":0.17,"712":-10.19,"713":-1.22,"714":-10.22,"715":3.11,"716":19.94,"717":26.01,"718":5.2,"719":13.77,"720":11.1,"721":11.23,"17201":-12.32,"20101":-14.52,"20102":-14.52,"20103":-14.52,"20104":-14.52,"20105":-14.52,"20106":-14.52,"20107":-14.52,"20108":-14.52,"20109":-14.52,"20110":-14.52,"20111":-14.52,"20112":-14.52,"20113":-14.52,"20114":-14.52,"20115":-14.52,"20116":-14.52,"20117":-14.52,"20118":-14.52,"20119":-14.52,"20120":-14.52,"20121":-14.52,"20122":-14.52,"20123":-14.52,"20124":-14.52,"20125":-14.52,"20126":-14.52,"20127":-14.52,"35101":-6.56,"35102":-7.48,"35103":-6.24,"38601":-6.06,"38602":-2.83,"38603":-6.64,"41201":-14.26,"41202":-14.26,"41301":-11.22,"41302":-4.88,"42101":-10.44,"42201":-12.17,"42301":1.28,"47901":3.59,"47902":2.47,"47903":4.05,"47904":-1.08,"47905":-1.34,"48701":28.64,"49201":2.71,"49301":12.91,"49302":12.92,"49303":7.3,"49304":13.81,"49305":16.16,"49306":6.09,"49307":8.38,"49308":10.94,"49309":9.99,"49310":11.37,"49311":13.53,"49312":15.85,"49313":17.77,"49314":11.69,"49315":17.89,"49316":18.55,"52101":-3.57,"55001":-5.25,"55501":21.67,"58501":-11.76,"58502":-11.76,"58503":-11.76,"58601":-6.48,"58602":-6.48,"58603":-6.48,"59201":-8.1,"59301":4.79,"64101":-1.22,"64201":1.67,"64501":12.11,"64601":29.04,"64602":35.82,"64801":9.68,"64901":11.87,"64902":10.42,"64903":12.99,"64904":17.08,"66601":-4.67,"66602":-4.67,"66603":-4.67,"66604":-4.67,"66605":-4.67,"66606":-4.67,"66607":-4.67,"66608":-4.67,"66609":-4.67,"66610":-4.67,"66611":-4.67,"66612":-4.67,"66613":-4.67,"66614":-4.67,"66615":-4.67,"66616":-4.67,"66617":-4.67,"66618":-4.67,"66619":-4.67,"66801":-5.06,"66901":-11.19,"66902":-11.19,"66903":-11.19,"66904":-11.19,"67001":-9.92,"67002":-9.92,"67003":-9.92,"67004":-9.92,"67101":1.53,"67102":1.53,"67103":1.53,"67104":1.53,"67601":-13.11,"67602":-13.11,"67603":-13.11,"67604":-13.11,"67605":-13.11,"67606":-13.11,"67607":-13.11,"67608":-13.11,"67609":-13.11,"67801":-13.31,"68101":2.73,"70031":28.18,"70061":12.21,"70062":14.54,"70091":8.28,"70151":-1.7,"70181":1.18,"70651":1.72,"70801":16.16,"70941":16.22,"71001":-9.72,"71002":-9.22,"71003":-9.27,"71101":-1.36,"71102":1.89,"71103":5.58,"71151":7.41,"71271":7.44,"71301":27.11,"71421":15.57,"71501":21.93,"71502":23.94,"71811":22.48,"72001":12.64,"72081":21.66,"72121":18.21,"72141":20.1,"72291":10.45,"72481":31.56,"72541":4.69,"72571":10.25,"72601":22.81,"72821":24.54,"73021":10.77,"73031":5.62,"73061":14.06,"73081":-5.51,"73101":-3.14,"73191":3.29,"73231":15.02,"73341":24.67,"73541":13.98,"73591":0.98,"73621":3.3,"73731":13.91,"73761":21.46,"73801":23.24,"73811":21.84,"73821":37.46,"73831":27.51,"73841":26.33,"74281":2.71,"74451":22.34,"74481":6.91,"74601":17.08,"74751":18,"75311":1.8,"77191":20.1,"90025":-14.06,"90225":-14.06},"revised":{"runs":{"144":[0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],"145":[0,53,1,279,1,279,44,300,44,300,44,300,44,300,44,300,44,300,0,53,1,279,1,279,44,300,44,300,44,300,44,300,44,300,44,300],"146":[0,168,1,202,1,202,53,300,53,300,53,300,53,300,53,300,53,300,0,172,1,211,1,211,53,300,53,300,53,300,53,300,53,300,53,300],"150":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"151":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"243":[0,5,1,180,7,205,45,238,45,238,72,300,72,300,72,300,72,300,0,4,1,179,7,200,45,236,45,236,72,300,72,300,72,300,72,300],"244":[0,2,0,2,0,2,3,252,3,252,3,252,73,297,73,297,73,297,0,2,0,2,0,2,3,241,3,241,14,274,15,288,15,288,15,288],"245":[0,0,1,2,7,173,11,220,46,268,46,268,74,253,74,253,13,298,0,0,1,5,7,178,11,224,46,269,46,269,46,269,46,269,13,297],"249":[0,273,1,290,1,290,57,298,57,298,57,298,57,298,57,298,57,298,0,281,1,295,1,295,1,295,1,295,1,295,1,295,1,295,1,295],"250":[0,12,0,12,0,12,3,228,54,227,14,253,14,253,55,278,56,288,0,12,0,12,0,12,3,229,54,227,14,256,14,256,55,278,56,288],"251":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"377":[0,0,1,13,7,233,7,233,31,288,31,288,31,288,31,288,31,288,0,0,1,13,7,234,7,234,31,288,31,288,31,288,31,288,31,288],"378":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"379":[0,279,0,279,10,285,10,285,58,291,58,291,58,291,58,291,58,291,0,279,0,279,10,285,10,285,58,291,58,291,58,291,58,291,58,291],"380":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"381":[0,293,0,293,0,293,2,287,2,287,2,287,2,287,2,287,2,287,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297],"382":[0,0,1,0,7,41,45,71,12,105,39,106,39,106,39,106,13,167,0,0,1,0,7,42,45,71,12,105,39,106,39,106,39,106,13,167],"383":[0,40,1,207,7,295,45,289,45,289,45,289,45,289,45,289,45,289,0,43,1,211,7,295,45,289,45,289,45,289,45,289,45,289,45,289],"384":[0,6,1,260,1,260,44,276,71,295,71,295,71,295,71,295,71,295,0,10,1,261,1,261,44,276,86,292,86,292,86,292,86,292,86,292],"385":[0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289],"386":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"480":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"481":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"482":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"483":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"484":[0,226,1,266,10,271,11,290,11,290,11,290,11,290,11,290,11,290,0,226,1,266,10,271,11,290,11,290,11,290,11,290,11,290,11,290],"485":[0,0,0,0,0,0,3,1,3,1,59,189,15,264,60,299,60,299,0,0,0,0,0,0,3,1,3,1,59,189,15,264,60,299,60,299],"486":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"487":[0,239,1,297,1,297,1,297,1,297,1,297,1,297,1,297,1,297,0,215,1,296,1,296,1,296,1,296,1,296,1,296,1,296,1,296],"488":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"491":[0,5,0,5,0,5,0,5,0,5,0,5,0,5,0,5,70,25,0,5,0,5,0,5,0,5,0,5,0,5,0,5,0,5,70,25],"492":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],"494":[0,262,0,262,0,262,2,293,2,293,2,293,2,293,2,293,2,293,0,286,0,286,0,286,3,300,3,300,3,300,3,300,3,300,3,300],"638":[0,271,0,271,10,285,10,285,10,285,10,285,10,285,10,285,10,285,0,271,0,271,10,285,10,285,10,285,10,285,10,285,10,285,10,285],"639":[0,2,1,37,7,268,7,268,16,285,61,292,61,292,61,292,61,292,0,3,1,39,7,268,7,268,16,285,61,292,61,292,61,292,61,292],"640":[0,235,0,235,10,300,10,300,10,300,10,300,10,300,10,300,10,300,0,235,0,235,10,300,10,300,10,300,10,300,10,300,10,300,10,300],"641":[0,274,0,274,0,274,53,298,53,298,53,298,53,298,53,298,53,298,0,278,1,272,1,272,2,300,2,300,2,300,2,300,2,300,2,300],"642":[0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,0,283,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],"643":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],"644":[0,157,1,278,1,278,1,278,1,278,1,278,1,278,1,278,1,278,0,157,1,278,1,278,1,278,1,278,1,278,1,278,1,278,1,278],"645":[0,0,1,166,7,234,7,234,46,252,30,229,30,229,30,229,30,229,0,0,1,166,7,234,7,234,46,252,30,229,30,229,30,229,30,229],"646":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"647":[0,0,0,0,10,49,17,32,62,117,23,180,24,187,24,187,64,202,0,0,0,0,10,50,17,33,62,120,23,180,24,187,24,187,64,202],"648":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"649":[0,39,0,39,10,69,47,75,62,107,19,172,63,296,63,296,63,296,0,36,0,36,10,69,47,75,62,107,19,173,63,296,63,296,63,296],"716":[0,11,0,11,10,201,10,201,65,276,65,276,65,276,65,276,65,276,0,11,0,11,10,201,10,201,65,276,65,276,65,276,65,276,65,276],"717":[0,12,1,33,1,33,29,104,66,139,66,139,66,139,66,139,67,225,0,12,1,33,1,33,29,104,66,139,66,139,66,139,66,139,67,225],"718":[0,0,1,0,7,7,7,7,7,7,26,19,26,19,26,19,26,19,0,0,1,0,7,5,11,9,11,9,26,19,26,19,26,19,26,19],"719":[0,0,0,0,7,0,7,0,31,0,31,0,31,0,33,0,33,0,0,0,0,0,7,0,7,0,31,0,31,0,31,0,33,0,33,0],"720":[0,1,0,1,0,1,34,2,35,17,35,17,35,17,35,17,68,113,0,2,0,2,0,2,2,2,38,19,38,19,38,19,38,19,68,123],"721":[0,0,1,0,7,0,11,0,9,0,39,0,39,0,40,3,69,3,0,0,1,0,7,0,11,0,28,0,39,0,39,0,40,3,69,3],"38601":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"38602":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"38603":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"48701":[0,246,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299,0,234,1,298,1,298,1,298,1,298,1,298,1,298,1,298,1,298],"49201":[0,258,0,258,10,299,10,299,10,299,10,299,10,299,10,299,10,299,0,258,0,258,10,299,10,299,10,299,10,299,10,299,10,299,10,299],"64101":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298],"64201":[0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,289,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296,0,296],"64501":[0,0,1,196,7,232,8,239,8,239,8,239,27,257,27,257,27,257,0,0,1,198,7,232,8,239,8,239,26,250,27,257,27,257,27,257],"64601":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"64602":[0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278,0,278],"64801":[0,159,0,159,10,289,10,289,10,289,10,289,10,289,10,289,10,289,0,159,0,159,10,289,10,289,10,289,10,289,10,289,10,289,10,289],"64901":[0,3,0,3,10,7,47,13,62,21,62,21,95,109,95,109,95,109,0,3,0,3,10,7,47,13,62,21,62,21,95,109,95,109,95,109],"64902":[0,36,0,36,10,70,17,81,18,118,96,202,97,287,97,287,97,287,0,35,0,35,10,70,17,81,18,118,96,202,97,287,97,287,97,287],"64903":[0,34,0,34,0,34,0,34,98,88,19,135,99,292,99,292,99,292,0,32,0,32,0,32,0,32,98,88,19,135,104,285,104,285,104,285],"64904":[0,34,0,34,10,48,10,48,100,94,100,94,97,283,97,283,97,283,0,36,0,36,10,48,10,48,100,94,100,94,97,283,97,283,97,283],"71501":[0,7,0,7,10,16,10,16,48,68,48,68,75,170,75,170,75,170,0,8,0,8,10,16,10,16,48,74,48,74,49,190,49,190,49,190],"71502":[0,280,0,280,0,280,0,280,76,300,76,300,76,300,76,300,76,300,0,286,0,286,0,286,2,276,76,300,76,300,76,300,76,300,76,300],"72001":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73801":[0,74,1,156,1,156,57,135,77,235,78,282,78,282,78,282,79,267,0,112,1,194,1,194,1,194,77,265,78,289,78,289,78,289,79,276],"73811":[0,99,1,150,1,150,57,145,77,245,80,269,80,269,80,269,79,277,0,127,1,189,1,189,1,189,87,269,80,286,80,286,80,286,80,286],"73821":[0,0,1,0,7,0,7,0,12,1,12,1,12,1,12,1,12,1,0,0,1,0,7,0,7,0,12,1,12,1,12,1,12,1,12,1],"73831":[0,0,1,0,7,0,7,0,7,0,84,0,84,0,85,22,85,22,0,0,1,0,7,0,7,0,7,0,84,0,84,0,85,22,85,22],"73841":[0,0,1,170,1,170,44,216,66,281,81,272,81,272,81,272,81,272,0,0,1,172,1,172,44,219,66,279,81,273,81,273,81,273,81,273],"77191":[0,0,0,0,7,0,7,0,82,2,82,2,82,2,83,12,83,12,0,0,0,0,7,0,7,0,82,2,82,2,82,2,83,12,83,12]},"scores":{"1":-0.26,"2":6.3,"3":19.03,"4":-12.36,"5":-10.24,"6":2.2,"7":-12.02,"8":-9.48,"9":-2.29,"10":-12.37,"11":-13.67,"12":6.16,"13":-12.27,"14":-12.87,"15":-7.9,"16":-11.3,"17":-10.84,"18":-6.55,"19":-11.99,"20":-11.41,"21":-10.59,"22":-7.65,"23":-5.04,"24":4.85,"25":-10.46,"26":-3.9,"27":-9.34,"28":-6.13,"29":-7.86,"30":-4.08,"31":10.85,"32":-7.13,"33":-4.4,"34":8.31,"35":-5.23,"36":6.65,"37":-5.63,"38":10.15,"39":-5.33,"40":2.76,"41":-8.23,"42":0.62,"43":-2.28,"44":2.27,"45":12.12,"46":-4.55,"47":1.93,"48":-2.65,"49":5.81,"50":-11.76,"51":-9.68,"52":-13.61,"53":-12.19,"54":-11.29,"55":-7.44,"56":-10.11,"57":-5.8,"58":-9.28,"59":6.17,"60":-6.05,"61":-2.44,"62":13.39,"63":-10.56,"64":-8.32,"65":-4.94,"66":-8.79,"67":-4.74,"68":2.9,"69":-9.44,"70":-8.55,"71":-4.1,"72":-6.26,"73":7.89,"74":-7.35,"75":-2.72,"76":6.87,"77":-8.48,"78":-3.92,"79":-11.33,"80":5.72,"81":-5.8,"82":2.38,"83":-7.79,"84":-9.39,"85":-5.05,"86":-11.59,"87":-2.23,"88":-0.42,"89":18.1,"90":-9.34,"91":-0.22,"92":-5.09,"93":-0.34,"94":6.82,"95":-10.07,"96":-0.97,"97":13.51,"98":-9.76,"99":-6.45,"100":-15.47,"101":-12.34,"102":0.27,"103":20.89,"104":-11.1,"105":-7.42,"106":-3.54,"107":-2.78,"108":-6.79,"109":-4.63,"110":6.48,"111":-3.4,"112":9.33,"113":-0.72,"114":4.01,"115":-4.99,"116":-10.14,"117":-8.48,"118":-8.72,"119":-3.34,"120":-8.9,"121":2.49,"122":-5.88,"123":-6.41,"124":11.44,"125":-7.38,"126":1.03,"127":-5.06,"128":-7.85,"129":-13,"130":7.23,"131":14.37,"132":-4.83,"133":-11.64,"134":1.34,"135":-5.25,"136":5.52,"137":-10.53,"138":-8.04,"139":-1.48,"140":-7.82,"141":-0.08,"142":5.2,"143":9.83,"144":9.07,"145":6.06,"146":9.03,"147":-10.64,"148":-8.72,"149":8.09,"150":15.4,"151":-1.47,"152":-5.51,"153":-1.96,"154":7.58,"155":-11.63,"156":-9.16,"157":1.49,"158":-10.81,"159":-8.88,"160":0.31,"161":-12.16,"162":-12.35,"163":-5.09,"164":6.77,"165":-9.87,"166":-8.97,"167":-10.86,"168":-7.89,"169":4.65,"170":-6.45,"171":5.19,"172":-11.33,"173":-7.47,"174":-8.05,"175":-9.15,"176":-4.18,"177":-9.68,"178":-4.04,"179":-9.23,"180":-5.36,"181":8.36,"182":11.88,"183":-13.06,"184":-4.15,"185":4.35,"186":10.66,"187":-6.29,"188":-2.08,"189":1.6,"190":-13.07,"191":-11.06,"192":-5.85,"193":-3.35,"194":-6.83,"195":9.04,"196":-5.64,"197":6.76,"198":-7.32,"199":6.71,"200":-5.79,"201":-13.77,"202":-13.57,"203":-9.05,"204":-11.65,"205":-1.27,"206":-9.26,"207":-8.55,"208":4.19,"209":-8.43,"210":-0.32,"211":4.99,"212":7.13,"213":-16.1,"214":3.99,"215":-2.46,"216":-10.93,"217":-1.85,"218":-10.48,"219":-0.89,"220":-10.29,"221":-1.67,"222":-4.87,"223":-10.81,"224":-2.35,"225":-9.42,"226":5.24,"227":-2.57,"228":-8.58,"229":0.25,"230":2.82,"231":-10.71,"232":0.04,"233":-5.69,"234":-1.02,"235":-16.11,"236":-12.66,"237":-5,"238":-3.14,"239":-13.4,"240":-7.71,"241":-9.41,"242":4.17,"243":-0.76,"244":22.79,"245":6.83,"246":-7.78,"247":-3.67,"248":19.33,"249":17.81,"250":38.98,"251":6.11,"252":-11.51,"253":-10.54,"254":-5.65,"255":-11.05,"256":-5.51,"257":3.27,"258":-8.88,"259":-1.82,"260":11.62,"261":-10.39,"262":-6.42,"263":-13.58,"264":-13.3,"265":-12.78,"266":-13.14,"267":-9.43,"268":-13.14,"269":-3.61,"270":-11.04,"271":-9.69,"272":-3.5,"273":-11.81,"274":-7.81,"275":-0.32,"276":-11.88,"277":-10.36,"278":-8.31,"279":0.51,"280":-6.8,"281":-4.25,"282":17.6,"283":-11.39,"284":-2.52,"285":-2.68,"286":8.91,"287":-12.37,"288":-12.09,"289":9.38,"290":-11.2,"291":-10.55,"292":-8.99,"293":-10.04,"294":-9.25,"295":-2.55,"296":-9.83,"297":2.01,"298":-13.1,"299":-10.29,"300":-7.9,"301":-2.9,"302":-0.75,"303":-5.02,"304":-8.34,"305":-2.59,"306":4.66,"307":-12.62,"308":-10.61,"309":-12.69,"310":-9.14,"311":-10.96,"312":-11.38,"313":-6.18,"314":-13.23,"315":0.33,"316":-4.84,"317":11.36,"318":-9.38,"319":-4.65,"320":-8.19,"321":-0.92,"322":-8.49,"323":4.22,"324":-3.17,"325":-7.33,"326":-0.52,"327":-4.45,"328":-7.53,"329":-6.67,"330":3.26,"331":-8.21,"332":1.04,"333":-5.91,"334":11.54,"335":-7.31,"336":-4.12,"337":10.56,"338":13.06,"339":-10.92,"340":-1.95,"341":-9.97,"342":-1.69,"343":-12.11,"344":-4.04,"345":-5.86,"346":4.57,"347":-9.34,"348":3.28,"349":-13.76,"350":-2.34,"351":-10.09,"352":-8.93,"353":-7.63,"354":2.75,"355":-4.2,"356":9.93,"357":-3.49,"358":-7.84,"359":-2.77,"360":-15.58,"361":-10.23,"362":-3.67,"363":-9.04,"364":-4.43,"365":6.15,"366":-12.02,"367":-5.12,"368":-4.51,"369":8.26,"370":-9.85,"371":-9.9,"372":-6.6,"373":6.84,"374":-12.41,"375":-5.1,"376":12.87,"377":6.83,"378":14.01,"379":4.8,"380":8.64,"381":9.98,"382":26.8,"383":15.01,"384":16.26,"385":15.37,"386":-3.57,"387":-11.54,"388":-8.98,"389":3.54,"390":-11.99,"391":-7.88,"392":0.17,"393":-11.58,"394":-9.5,"395":6.07,"396":-10.9,"397":-11.38,"398":-4.71,"399":-12.51,"400":-9.56,"401":-13.23,"402":-3.46,"403":-11.53,"404":-10.72,"405":-2.38,"406":-9.9,"407":6.96,"408":-1.29,"409":13.34,"410":-9.8,"411":-0.43,"412":-14,"413":-6.61,"414":-3.66,"415":-13.42,"416":9.16,"417":-9.98,"418":-11.59,"419":-6.88,"420":-10.61,"421":-10.02,"422":-11.97,"423":1.38,"424":-9.56,"425":-12.46,"426":-6.72,"427":-12.56,"428":-10.41,"429":-2.46,"430":2.29,"431":-6.52,"432":-3.89,"433":-11.07,"434":-0.45,"435":17.79,"436":3.26,"437":20.19,"438":-7.65,"439":-10.84,"440":-9.18,"441":-3.83,"442":16.87,"443":-9.14,"444":-6.47,"445":9.18,"446":-7.15,"447":-10.59,"448":0.22,"449":-9.63,"450":2.78,"451":-6.05,"452":10.68,"453":-4.77,"454":5.87,"455":-6.68,"456":-13.12,"457":-10.96,"458":-6.09,"459":-6.86,"460":1.78,"461":6.13,"462":13.51,"463":2.94,"464":15.55,"465":11.44,"466":-3.18,"467":6.3,"468":5.38,"469":3.71,"470":-4.91,"471":7.49,"472":-2.65,"473":3.77,"474":-6.71,"475":12.88,"476":7.3,"477":17.27,"478":6.75,"479":-4.46,"480":-5.73,"481":-3.37,"482":-6.82,"483":31.18,"484":23.83,"485":22.48,"486":24.05,"487":26.47,"488":-1.06,"489":-3.76,"490":6.39,"491":12.2,"492":5.77,"493":5.36,"494":20.11,"495":-11.94,"496":-12.42,"497":-9.27,"498":-8.25,"499":-0.62,"500":10.24,"501":-10.9,"502":-9.73,"503":-3.55,"504":-8.35,"505":-5.69,"506":-12.77,"507":-11.85,"508":-7.83,"509":-10.77,"510":-7.63,"511":-11.08,"512":-8.3,"513":-12.47,"514":-6.36,"515":-12.84,"516":-9.18,"517":-3.25,"518":15.42,"519":-10.46,"520":-9.42,"521":-3.59,"522":-12.64,"523":-8.36,"524":-8.43,"525":-4.33,"526":7.46,"527":-12.68,"528":-11.27,"529":-9.72,"530":7.88,"531":-10.74,"532":-8.32,"533":-4.03,"534":4.21,"535":-9.17,"536":-6.39,"537":4.26,"538":-2.07,"539":-3.74,"540":-10.76,"541":-10.64,"542":-6.22,"543":-8.21,"544":-4.47,"545":2.21,"546":-5.12,"547":5.77,"548":-3.99,"549":6.91,"550":-5.4,"551":-8.58,"552":-6.71,"553":6.39,"554":-6.73,"555":4.23,"556":-5.69,"557":-9.48,"558":-0.27,"559":-3.07,"560":9.15,"561":7.12,"562":-8.31,"563":5.37,"564":-6.06,"565":2.43,"566":-6.47,"567":1.97,"568":-3.78,"569":10.11,"570":-10.33,"571":-6.72,"572":-7.85,"573":-1.67,"574":-5.11,"575":-0.32,"576":9.08,"577":-9.23,"578":-6.97,"579":1.32,"580":-11.12,"581":-4.96,"582":-9.09,"583":-6.75,"584":2.32,"585":-10.76,"586":-6.26,"587":-12.68,"588":-9.96,"589":18.55,"590":-1.27,"591":12.92,"592":-8.13,"593":4.27,"594":-9.52,"595":-10.99,"596":-7.72,"597":-11.13,"598":6.73,"599":-11.25,"600":-4.92,"601":-2.32,"602":-13.59,"603":-7.36,"604":0.92,"605":-11.69,"606":-2.56,"607":-1.72,"608":2.2,"609":18.86,"610":-8.87,"611":-6.55,"612":1.41,"613":-9.35,"614":4.21,"615":4.75,"616":-13.82,"617":-2.47,"618":1.32,"619":-8.99,"620":-3.94,"621":2.64,"622":-6.7,"623":9.34,"624":-6.64,"625":7.19,"626":1.19,"627":-9.83,"628":0.01,"629":-8.95,"630":0.05,"631":-2.97,"632":-3.73,"633":-8.44,"634":-4.41,"635":9.49,"636":-7.05,"637":10.51,"638":0.11,"639":9,"640":0.69,"641":-0.43,"642":0,"643":33.4,"644":24.2,"645":8.33,"646":18.18,"647":8.26,"648":18.01,"649":10,"650":-10.53,"651":-9.2,"652":0.79,"653":-7.14,"654":-1.46,"655":18.74,"656":-12.32,"657":-11.55,"658":-2.32,"659":-12.93,"660":-10.89,"661":-11.63,"662":-8.17,"663":-3.64,"664":-13.16,"665":-13.18,"666":-5.09,"667":-11.01,"668":-3.28,"669":-10.88,"670":-9.75,"671":1.14,"672":-9.87,"673":-0.81,"674":-8.2,"675":8.45,"676":-13.18,"677":-13.94,"678":-13.06,"679":-7.24,"680":0.69,"681":-0.85,"682":-5.05,"683":3.93,"684":-11.81,"685":-7.31,"686":-3.29,"687":14.35,"688":-9.53,"689":3.29,"690":-1.94,"691":10.69,"692":-11.76,"693":0.51,"694":-12.49,"695":-6.99,"696":-4.03,"697":9.69,"698":-5.44,"699":6.61,"700":0.59,"701":-2.57,"702":-7.72,"703":-2.35,"704":-11.14,"705":-6.96,"706":4.66,"707":-1.5,"708":-2.9,"709":13.59,"710":-8.58,"711":0.22,"712":-9.5,"713":-1.25,"714":-9.7,"715":3.24,"716":18.68,"717":24.3,"718":5.85,"719":13.01,"720":10.11,"721":11.85,"17201":-11.33,"20101":-13.77,"20102":-13.77,"20103":-13.77,"20104":-13.77,"20105":-13.77,"20106":-13.77,"20107":-13.77,"20108":-13.77,"20109":-13.77,"20110":-13.77,"20111":-13.77,"20112":-13.77,"20113":-13.77,"20114":-13.77,"20115":-13.77,"20116":-13.77,"20117":-13.77,"20118":-13.77,"20119":-13.77,"20120":-13.77,"20121":-13.77,"20122":-13.77,"20123":-13.77,"20124":-13.77,"20125":-13.77,"20126":-13.77,"20127":-13.77,"35101":-5.91,"35102":-7.2,"35103":-5.88,"38601":-5.72,"38602":-3.22,"38603":-6.55,"41201":-14,"41202":-14,"41301":-11.03,"41302":-4.95,"42101":-10.11,"42201":-11.97,"42301":1.41,"47901":6.01,"47902":2.76,"47903":4.24,"47904":-0.82,"47905":-0.67,"48701":27.53,"49201":2.62,"49301":14.8,"49302":11.97,"49303":6.88,"49304":13.17,"49305":14.98,"49306":5.69,"49307":7.52,"49308":10.49,"49309":9.17,"49310":10.6,"49311":12.5,"49312":14.82,"49313":16.9,"49314":10.69,"49315":17.01,"49316":17.42,"49317":15.17,"52101":-3.72,"55001":-5.4,"55501":23.2,"58501":-10.76,"58502":-10.76,"58503":-10.76,"58601":-6.29,"58602":-6.29,"58603":-6.29,"59201":-8.13,"59301":4.05,"64101":-1.42,"64201":1.4,"64501":11.89,"64601":27.54,"64602":35.52,"64801":10.23,"64901":11.24,"64902":9.87,"64903":13.2,"64904":16.16,"66601":-4.51,"66602":-4.51,"66603":-4.51,"66604":-4.51,"66605":-4.51,"66606":-4.51,"66607":-4.51,"66608":-4.51,"66609":-4.51,"66610":-4.51,"66611":-4.51,"66612":-4.51,"66613":-4.51,"66614":-4.51,"66615":-4.51,"66616":-4.51,"66617":-4.51,"66618":-4.51,"66619":-4.51,"66801":-3.36,"66901":-10.88,"66902":-10.88,"66903":-10.88,"66904":-10.88,"67001":-9.75,"67002":-9.75,"67003":-9.75,"67004":-9.75,"67101":1.1,"67102":1.1,"67103":1.1,"67104":1.1,"67601":-13.18,"67602":-13.18,"67603":-13.18,"67604":-13.18,"67605":-13.18,"67606":-13.18,"67607":-13.18,"67608":-13.18,"67609":-13.18,"67801":-13.06,"68101":2.2,"70031":27.76,"70061":14.42,"70062":15.46,"70091":7.44,"70151":-2.17,"70181":0.88,"70651":1.41,"70801":14.81,"70941":15.46,"71001":-9.22,"71002":-8.73,"71003":-8.76,"71101":-1.4,"71102":1.95,"71103":5.34,"71151":6.31,"71271":6.75,"71301":25.08,"71421":14.61,"71501":21.34,"71502":22.77,"71811":22.8,"72001":12.33,"72081":20.88,"72121":16.91,"72141":19.08,"72291":12.38,"72481":29.79,"72541":4.76,"72571":12.26,"72601":22.6,"72821":23.57,"73021":9.82,"73031":4.79,"73061":12.83,"73081":-5.78,"73101":-2.58,"73191":2.66,"73231":17.13,"73341":24.13,"73541":13.39,"73591":0.71,"73621":2.69,"73731":13.81,"73761":20.06,"73801":21.95,"73811":20.66,"73821":35.77,"73831":28.92,"73841":25.08,"74281":2.2,"74451":21.93,"74481":6.45,"74601":15.92,"74751":18.39,"75311":1.13,"77191":19.28,"90025":-13.3,"90225":-13.3},"tiers":{"71501/1":[0,279,0,279,10,295,10,295,10,295,10,295,10,295,10,295,10,295,0,284,0,284,10,296,10,296,10,296,10,296,10,296,10,296,10,296],"71501/2":[0,264,0,264,10,284,10,284,48,299,48,299,48,299,48,299,48,299,0,268,0,268,10,287,47,286,47,286,47,286,47,286,47,286,47,286],"71501/3":[0,242,0,242,10,269,10,269,48,299,48,299,48,299,48,299,48,299,0,250,0,250,10,276,10,276,48,300,48,300,48,300,48,300,48,300],"71501/4":[0,197,0,197,10,254,47,252,48,290,48,290,88,294,88,294,88,294,0,213,0,213,10,258,47,259,48,291,101,292,101,292,101,292,101,292],"71502/1":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"71502/2":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"71502/3":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"71502/4":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73801/1":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73801/2":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73801/3":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73801/4":[0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,297,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73811/1":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73811/2":[0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73811/3":[0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300,0,300],"73811/4":[0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,298,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299,0,299],"73841/1":[0,247,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300,0,251,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],"73841/2":[0,201,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299,0,205,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299],"73841/3":[0,156,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299,0,163,1,299,1,299,1,299,1,299,1,299,1,299,1,299,1,299],"73841/4":[0,103,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300,0,106,1,300,1,300,1,300,1,300,1,300,1,300,1,300,1,300],"77191/1":[0,13,1,39,7,140,45,167,31,271,32,288,32,288,32,288,32,288,0,14,1,39,7,142,45,167,31,271,32,288,32,288,32,288,32,288],"77191/2":[0,2,1,12,7,85,45,97,31,264,32,274,32,274,33,285,33,285,0,2,1,12,7,85,45,97,31,264,32,274,32,274,33,285,33,285],"77191/3":[0,1,1,1,7,51,7,51,31,220,32,255,32,255,83,280,83,280,0,1,1,1,7,52,7,52,31,220,32,255,32,255,83,280,83,280],"77191/4":[0,0,0,0,7,12,7,12,31,178,32,202,32,202,33,258,33,258,0,0,0,0,7,12,102,11,31,178,32,202,32,202,33,258,33,258],"73821/1":[0,1,1,7,7,200,45,237,12,278,89,277,89,277,89,277,90,281,0,1,1,6,7,202,45,237,12,278,89,277,89,277,89,277,90,281],"73821/2":[0,0,1,2,7,145,11,193,12,229,89,249,89,249,89,249,13,278,0,0,1,2,7,147,11,197,12,229,89,249,89,249,89,249,13,278],"73821/3":[0,0,1,0,7,86,11,119,12,181,89,195,89,195,89,195,13,236,0,0,1,0,7,87,11,119,12,181,89,195,89,195,89,195,13,236],"73821/4":[0,0,1,0,7,32,11,66,12,114,39,115,39,115,39,115,13,186,0,0,1,0,7,33,11,66,12,114,39,115,39,115,39,115,13,186],"73831/1":[0,0,1,0,7,2,8,10,8,10,51,30,51,30,91,277,92,282,0,0,1,0,7,2,8,10,8,10,51,30,51,30,91,277,92,284],"73831/2":[0,0,1,0,1,0,1,0,31,0,84,13,84,13,52,284,52,284,0,0,1,0,1,0,1,0,31,0,84,13,84,13,52,284,52,284],"73831/3":[0,0,1,0,7,0,7,0,9,0,39,0,93,1,94,259,94,259,0,0,1,0,7,0,7,0,7,0,39,0,93,1,94,259,94,259],"73831/4":[0,0,1,0,7,0,8,0,8,0,51,1,51,1,52,248,69,223,0,0,1,0,7,0,8,0,8,0,51,1,51,1,103,250,69,223]},"fairy":{"entry":[49317,21,10.7,6.1,20.3,29,33,0,48,41,26],"n":19464},"n":8949600}};}
 
   // 0.6.231 – 0.6.233 共用数值表。仅物种名、属性、战斗参数与升级条件，无存档和远程依赖。
   function readEliteData() { return {
@@ -10359,6 +10617,18 @@
       "knobs":{"144":[4.9799999999999995,1.4],"145":[4.86,1.1025],"146":[4.800000000000001,1.01],"150":[5.1,0.6],"151":[5.1,1],"243":[5.1,1.5],"244":[4.896000000000001,1],"245":[4.08,0.97],"249":[3.0240000000000005,1],"250":[4.896000000000001,1.43],"251":[4.800000000000001,1.5],"377":[5.64,0.9593999999999999],"378":[7.02,0.902],"379":[6.675,1.1481000000000001],"380":[4.368,0.98],"381":[4.5756,0.93],"382":[3.696,0.75],"383":[3.12,0.93],"384":[3.9840000000000004,0.93],"385":[5.376000000000001,1.067],"386":[11.64,0.8755],"480":[3.5639999999999996,2.6],"481":[3.8249999999999997,2.04],"482":[5.776799999999999,1.41],"483":[2.7144,0.5],"484":[2.4179999999999997,0.66],"485":[5.932799999999999,0.8],"486":[1.9224,0.9434],"487":[1.2696,1.314],"488":[3.8880000000000003,1.4849999999999999],"491":[4.9799999999999995,1.59],"492":[4.947,2.43],"494":[3.7439999999999998,0.97],"638":[4.2336,1.837],"639":[6.693,0.6789999999999999],"640":[8.9178,1.513],"641":[5.635800000000001,0.9858000000000001],"642":[5.1,0.9974999999999999],"643":[3.1319999999999997,0.5509999999999999],"644":[3.6431999999999998,0.684],"645":[4.6968,1.2285],"646":[3.1152,0.8184],"647":[4.1579999999999995,1.3860000000000001],"648":[4.131,1.33],"649":[5.136,2.16],"716":[6,0.97],"717":[6,0.76],"718":[6,1.64],"719":[6,2.18],"720":[11.34,1.69],"721":[6,0.95],"38601":[8.16,2.4856000000000003],"38602":[3.54,2.04],"38603":[6.101999999999999,1.51],"48701":[1.488,1.1130000000000002],"49201":[4.800000000000001,2.058],"64101":[5.3856,1.0234999999999999],"64201":[4.896000000000001,1],"64501":[6.6528,0.7848],"64601":[3.2039999999999997,0.6408],"64602":[2.7,0.5760000000000001],"64801":[4.3296,1.46],"71501":[3.5999999999999996,0.95],"71502":[4.5,0.75],"72001":[6,1],"73801":[4.5,0.83],"73811":[4.5,0.87],"73821":[4.5,0.71],"73831":[4.5,0.79],"73841":[4.5,0.68],"77191":[6,1.68]}
     }
   }; }
+
+  // 新版追加形态和招式，旧版继续使用原索引。
+  function eliteRules(modern) {
+    const d=readEliteData();
+    if (!modern) return d;
+    const update={"mon":{"name":"阿尔宙斯 (妖精)","types":["fairy"],"stats":[120,120,120,120,120,120],"lg":true,"sp":493,"root":493,"reg":"sinnoh","rank":["fairy:3"],"moves":[[1,257],[15,215],[19,101],[23,93],[28,158],[33,213],[50,443],[70,295],[90,682]]},"move":{"type":"fairy","phys":false,"p":100,"acc":0.890909090909091},"drives":[{"id":64901,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64902,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64903,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64904,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]}]};
+    d.modern=true; d.mons[49317]=update.mon;
+    d.moveIndex["judgment-fairy"]=d.moves.push(update.move)-1;
+    d.drives=update.drives;
+    for(const z of d.drives) d.chroma.knobs[z.id]=z.bonus;
+    return d;
+  }
 
   try { loadCfg(); } catch { /* 使用默认显示偏好。 */ }
   const launcherStyle = document.createElement('style');

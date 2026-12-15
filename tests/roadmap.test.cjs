@@ -223,3 +223,104 @@ test('只读发布版没有旧挂机控制器、模拟点击或游戏存档写�
   assert.doesNotMatch(source,/(?:localStorage|sessionStorage)\s*\.\s*(?:setItem|clear|removeItem)/);
   assert.match(source,/window\.localStorage\.getItem\("gachamon-save-v1"\)/);
 });
+
+// v0.6.246 起的周团战、异色形态和新版全图鉴。
+const {db: modern, sim: raids, guide: revised} = vm.runInNewContext(
+  model + tables + '\n const db=eliteRules(true),sim=createPlanner(db);' +
+  '({db,sim,guide:createRoadmap(db,readRoadData(),sim)})', {}, {timeout:5000}
+);
+const tuesday = Date.parse('2026-12-15T04:00Z');
+test('只认巴黎周二的实际首领，手选预演仍检查本体与联盟解锁', () => {
+  const s=sample([382,383]);
+  const read=options=>raids.read(s,{scope:'mega',now:tuesday,...options});
+  assert.equal(read().targets.length,0);
+  assert.equal(read().raid.raids.length,8);
+  assert.equal(read({weekBoss:73821}).targets[0].live,true);
+  assert.equal(read({weekBoss:73821,now:Date.parse('2026-12-14T22:59Z')}).targets.length,0);
+  assert.equal(read({weekBoss:73821,now:Date.parse('2026-12-14T23:00Z')}).raid.live,73821);
+  assert.equal(read({weekBoss:73821,now:Date.parse('2026-12-15T23:00Z')}).raid.live,0);
+  assert.equal(read({raidId:73821,now:tuesday-86400000}).targets[0].live,false);
+  s.adv.zone={id:73831};
+  assert.equal(read({weekBoss:73821}).targets[0].id,73831);
+  assert.equal(read({raidId:73821}).targets[0].live,false);
+  assert.equal(read({raidId:71501}).targets.length,0);
+  s.pension={mons:[{mon:{id:150}}]};
+  assert.equal(read({raidId:71501}).targets.length,1);
+  assert.equal(read().mons.length,2);
+  s.adv.badges=[modern.open];s.adv.unlocked=0;
+  assert.equal(read().targets.length,0);
+});
+
+test('八个周首领的普通捕获、五个等阶和异色捕获分别计进度，支持旧捕获记录', () => {
+  const s=sample([150,380,381,382,383,384,719]);
+  for (const {id} of modern.zones.filter(z=>z.mega)) {
+    const read=()=>raids.read(s,{scope:'mega',weekBoss:id,now:tuesday}).targets[0];
+    const progress={mc:{tries:8},r:{t:0}};
+    s.elite={[id]:progress};
+    const first=read();
+    assert.equal(first.mcap,true);
+    assert.equal(first.attempts,8);
+    assert.equal(first.t,1);
+    progress.got={1:'capture'};
+    assert.equal(read().mcap,false);
+    assert.notEqual(read().key,first.key);
+    delete progress.got;
+    progress.mc.caught=tuesday;
+    for(let t=1;t<=5;t++) {
+      progress.r.t=t-1;
+      const f=read();
+      assert.equal(f.t,t);
+      assert.equal(f.chroma,0);
+      assert.equal(f.attempts,0);
+    }
+    progress.r.t=5;progress.cx={tries:3};
+    assert.equal(read().chroma,2);
+    assert.equal(read().attempts,3);
+    progress.cx.caught=tuesday;
+    assert.equal(read(),undefined);
+  }
+});
+
+test('代欧奇希斯按周独立记异色，盖诺赛克特的四个卡带形态只开放捕获战',()=>{
+  const forms=modern.zones.find(z=>z.id===386).forms;
+  const ids=[...forms,649,...modern.drives.map(z=>z.id)];
+  const s=sample(ids);
+  for(const id of ids)s.dex[id]={caught:1};
+  s.elite={386:{r:{t:5}},649:{r:{t:5}}};
+  const read=(now=tuesday)=>raids.read(s,{scope:'chroma',now}).targets;
+  const game=(now)=>read(now).find(f=>f.id===386);
+  assert.equal(game(),undefined);
+  s.items.auroraticket=1;
+  const foe=game().foe;
+  assert.equal(game().chroma,1);
+  s.elite[386].cx={won:tuesday,tries:9};
+  assert.equal(game().attempts,9);
+  s.elite[386].cxf={[foe]:{caught:tuesday}};
+  assert.equal(game(),undefined);
+  assert.notEqual(game(tuesday+7*86400000).foe,foe);
+  assert.equal(game(tuesday+7*86400000).chroma,1);
+  assert.equal(read().filter(f=>f.drive).length,0);
+  s.elite[649].cx={caught:tuesday};
+  assert.equal(read().length,4);
+  assert(read().every(f=>f.drive&&f.chroma===2));
+  s.elite[read()[0].id]={cx:{caught:tuesday}};
+  assert.equal(read().length,3);
+});
+
+test('新版全图鉴以 72 项异色挑战计权，周团战分阶换人和卡带复算与参考表一致',()=>{
+  assert.equal(revised.list.length,909);
+  assert.equal(revised.fights.length,81);
+  assert.equal(revised.summary(8).total,74);
+  assert.equal(revised.summary(8,true).total,72);
+  assert.equal(revised.cxTrials,8949600);
+  assert(revised.list.every(x=>Number.isFinite(x.cx)));
+  for(const f of revised.fights.filter(f=>f.mega||f.drive)) {
+    const stages=f.drive?[f]:[...[1,2,3,4,5].map(t=>({...f,t})),{...f,chroma:2}];
+    for(const stage of stages)for(const night of [false,true]){
+      const pick=revised.match(stage,8,night);
+      assert.equal(pick.team.length,6);
+      assert(pick.team.every(id=>revised.book.slice(0,8).includes(id)));
+      assert.equal(revised.trySwap(stage,night,8,null,'full',{}).win,pick.win,String(f.id)+' / '+stage.t);
+    }
+  }
+});

@@ -20,7 +20,10 @@ const save = () => ({
 });
 
 test('新构建启用进化石保底，旧构建继续沿用原掉率，精英独立校验',()=>{
-  assert(clientFor(latest).prediction && clientFor(latest).pity && !clientFor(latest).elite);
+  for (const build of [latest, '/bundle/app.f62bce8f30.js']) {
+    const client = clientFor(build);
+    assert(client.prediction && client.pity && client.elite && client.modern);
+  }
   assert(clientFor(prior).prediction && !clientFor(prior).pity && clientFor(prior).elite);
   const chapter={key:'test'};
   const sample=(_,key,step,column)=>column===0?.6:.001;
