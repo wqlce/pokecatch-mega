@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.21.0
+// @version      1.22.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.21.0';
+  const VERSION = '1.22.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -1783,10 +1783,10 @@
       </header>
       <nav class="nav" aria-label="进化石菜单">
         <button type="button" data-act="home">进度</button>
-        <button type="button" data-act="elite">精英培养</button>
+        <button type="button" data-act="elite">精英挑战</button>
       </nav>
       <div class="body"></div>
-      <section class="ep" hidden aria-label="精英培养"></section>
+      <section class="ep" hidden aria-label="精英挑战"></section>
       <div data-act="rz" class="rz" aria-hidden="true"></div>`;
     shell.addEventListener('click',handlePanelClick);
     shell.addEventListener('pointerdown',movePanel);
@@ -2164,8 +2164,27 @@
     .ep .ep-title+span{font-variant-numeric:tabular-nums;text-align:right}
     @media(max-width:350px){.ep-filters button{padding-inline:1px}.ep-dex{font-size:12px}}
 
-    .rd-switch{background:#27233c;margin-bottom:5px}
-    .rd-switch button[aria-pressed=true]{background:#3d645f;color:#eefff8}
+    .ep .rd-switch{margin:0 0 14px;padding:0;gap:9px;background:transparent}
+    .ep .rd-switch button{background:#302a46;border:1px solid #4d4566;font-size:14px;border-radius:11px}
+    .ep .rd-switch button[aria-pressed=true]{border-color:#5ea598;background:#204744;color:#b7ffe7}
+    .ep :is(.ep-primary,.ep-light,.ep-quiet)+:is(.ep-primary,.ep-light,.ep-quiet){margin-top:10px}
+    .ep-quick{display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+    .ep-quick .ep-card,.ep-quick .ep-note,.ep-quick .ep-box{margin:0}
+    .ep-quick label{display:block;min-width:0}
+    .ep-quick label span{display:block;margin-bottom:6px;font-weight:600;color:#d8d2eb}
+    .ep-quick select{font-size:16px;height:48px;padding-inline:10px;text-overflow:ellipsis}
+    .ep-quick .ep-stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:0}
+    .ep-quick .ep-stats b{font-size:24px}
+    .ep-quick .ep-stats b.ok{color:#98f0d0}
+    .ep-quick .ep-grid{margin:8px 0 0;gap:7px}
+    .ep-quick .ep-grid>div{min-width:0;position:relative;padding:9px 6px 9px 27px}
+    .ep-quick .ep-grid i{position:absolute;left:7px;top:10px;font:600 12px/18px system-ui;color:#aea2d2}
+    .ep-quick small{display:block;margin-top:3px;font-size:12px;color:#c1bbd7}
+    .ep-quick .ep-grid b{font-size:14px;line-height:1.3;overflow-wrap:anywhere}
+    .ep-quick .ep-grid .spark{color:#ffde8b}
+    .ep-quick .ep-quiet{background:#322d49}
+    .ep .ep-actions{display:grid;gap:10px;margin:10px 0}
+    .ep .ep-actions>*{margin:0!important}
     .rd-nav button{color:#eeeafa;font-size:14px}
     .rd-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
     .rd-head>div{min-width:0}
@@ -4025,6 +4044,8 @@
   }
 
   const Elite = (() => {
+    // 单关配队与培养规划分开，旧版保存的筛选条件不会挡住单关试算。
+    let quick = true, opponent = '';
     let root = null,
       engine = null,
       db = null,
@@ -4243,7 +4264,8 @@
     const rdNav = (k, title, on) => button(k, title, '', 'aria-pressed="' + on + '"');
     const roadSwitch = () =>
       '<div class="ep-tabs rd-switch">' +
-      rdNav('mine', '我的存档', !road.open) +
+      rdNav('quick', '打精英', quick && !road.open) +
+      rdNav('mine', '培养规划', !quick && !road.open) +
       rdNav('atlas', '全图鉴', road.open) +
       '</div>';
     const goalMark = (id) => {
@@ -4308,8 +4330,13 @@
         if (roadRefresh()) paint();
         return true;
       }
-      if (k === 'mine') {
+      if (k === 'quick' || k === 'mine') {
         road.open = false;
+        if (quick !== (k === 'quick')) {
+          quick = k === 'quick';
+          update();
+          return true;
+        }
         if (!report) {
           try {
             pull(false);
@@ -5139,9 +5166,24 @@
         if (!db.modern && settings.scope === 'mega') settings.scope = 'all';
       }
       if(c.weekly===false&&settings.scope==='mega')settings.scope='all';
-      const data = engine.read(s, { ...settings, noWeekly:c.weekly===false, weekBoss: db.modern ? visibleRaid() : 0 }),
+      const options = quick ? { scope:'all', mode:'free', quality:'normal', road:false } : settings;
+      const data = engine.read(s, { ...options, noWeekly:c.weekly===false, weekBoss: db.modern ? visibleRaid() : 0 }),
         owner = fingerprint(seedOf(s));
-      const key = fingerprint([VERSION, b, owner, settings, data]);
+      if (quick) {
+        const last = who === owner ? opponent : '';
+        const selected = data.targets.find(f => f.key === last) ||
+          data.targets.find(f => last && f.key.split('/')[0] === last.split('/')[0]) ||
+          data.targets.find(f => f.tag === 'zone' && f.id === s.adv.zone?.id) ||
+          data.targets.find(f => f.live) || data.targets.find(f => f.tag === 'zone' && !f.chroma) || data.targets[0];
+        data.focusKey = selected?.key || '';
+      }
+      // 单关试算只关心实际参战状态，背包和未升级的经验变化不使结果过期。
+      const relevant = quick ? [
+        data.focusKey, data.targets.find(f=>f.key===data.focusKey), data.targets.map(f=>f.key),
+        data.unlocked, data.auto, data.bonus,
+        data.mons.map(({xp,...unit})=>unit)
+      ] : data;
+      const key = fingerprint([VERSION, b, owner, quick, options, relevant]);
       return { data, owner, key };
     }
     function pull(restore) {
@@ -5155,10 +5197,11 @@
       }
       who = owner;
       view = data;
+      if (quick) opponent = data.focusKey;
       sig = key;
       stale = false;
       checkedAt = Date.now();
-      if (restore) {
+      if (restore && !quick) {
         const cache = get(dataKey);
         report = null;
         if (cache?.sig === sig && Array.isArray(cache.result?.rows)) {
@@ -5282,6 +5325,62 @@
         '</div>'
       );
     }
+    function quickLabel(f) {
+      return name(f) + (windows(f) ? ' · ' + windows(f) : '');
+    }
+    function quickTeam(team) {
+      return '<div class="ep-grid">' + team.map((m,i) =>
+        '<div><i>'+(i+1)+'</i><b class="'+(m.sh?'spark':'')+'">'+text(monName(m))+
+        '</b><small>Lv.'+m.lv+(m.r?' · '+grade(m.r)+'阶':'')+'</small></div>'
+      ).join('')+'</div>';
+    }
+    function quickPanel() {
+      const target = view.targets.find(f=>f.key===opponent);
+      const weekly = view.raid?.blocked ? note('周团战进度识别暂停，其他精英可照常试算。','warm') : '';
+      if (!target) {
+        return '<div class="ep-quick">'+weekly+
+          note(!view.unlocked ? '获得神奥森林徽章后才能挑战精英。' :
+            '没有可试算的下一关。请确认已持有对应宝可梦，或已解锁新的精英挑战。','warm')+
+          button('refresh','重新读取存档','ep-light')+'</div>';
+      }
+      const groups = new Map();
+      for (const f of view.targets) {
+        const group = f.live?'本周团战':f.tag==='league'?'联盟':f.chroma?'异色首领':engine.label[f.reg]||'精英';
+        if (!groups.has(group)) groups.set(group,[]);
+        groups.get(group).push(f);
+      }
+      const select = '<label><span>选择对手</span><select data-opponent aria-label="选择对手">'+
+        [...groups].map(([group,list])=>'<optgroup label="'+text(group)+'">'+
+          list.map(f=>'<option value="'+text(f.key)+'"'+(f.key===opponent?' selected':'')+'>'+
+            text(quickLabel(f))+'</option>').join('')+'</optgroup>').join('')+'</select></label>';
+      const row = report?.rows?.find(r=>r.f.key===target.key);
+      let content = '';
+      if (!row) {
+        const team=target.team.map(i=>view.mons[i]).filter(Boolean);
+        content=button('start','开始试算','ep-primary')+
+          (team.length?'<div><b>当前队伍</b>'+quickTeam(team)+'</div>':'')+
+          note('用现有宝可梦配队，不升级、不消耗道具。');
+      } else {
+        const {current,before:best}=row;
+        const same = best.team.map(m=>m.u).join()===current.team.map(m=>m.u).join();
+        const heading = same?'沿用当前队伍':'推荐出场顺序';
+        content='<div class="ep-note warm" data-stale'+(stale?'':' hidden')+'>存档有变化，请重新试算。</div>';
+        if (!best.n || !best.team.length) {
+          content+=note('没有符合本关限制的队员。请检查队伍和地区解锁进度。','warm');
+        } else {
+          const capture=target.mcap||target.chroma===2;
+          const hint=best.win===0?'这次没打赢，可以去「培养规划」看先练谁。':
+            capture?'这里显示战斗胜率，获胜后另算捕获概率。':target.tag==='league'?'胜率按打完整个联盟计算。':'';
+          content+='<div class="ep-card hero" data-fight="'+text(target.key)+'"><div class="ep-stats">'+
+            '<div>原队胜率<b>'+(current.n?pct(current.win):'—')+'</b></div>'+
+            '<div>推荐胜率<b class="ok">'+pct(best.win)+'</b></div></div></div>'+
+            '<div>'+pair('<b>'+heading+'</b>','<small>模拟 '+best.n+' 次</small>')+quickTeam(best.team)+'</div>'+
+            (hint?note(hint):'');
+        }
+        content+=button('start','重新试算','ep-quiet');
+      }
+      return '<div class="ep-quick">'+select+content+weekly+'</div>';
+    }
     function home() {
       const all = view.mons.length,
         areas = view.targets.length,
@@ -5325,11 +5424,11 @@
         '<div class="ep-card hero">' +
         meta +
         '</div>' +
-        raidPanel() +
-        shortcut +
+        '<div class="ep-actions">'+raidPanel()+shortcut+'</div>' +
         options() +
         (settings.scope === 'mega' && view.unlocked ? '' : note(info || hint, info ? 'warm' : '')) +
-        button('start', '开始试算', 'ep-primary', info ? 'disabled' : '') +
+        (info ? (view.unlocked&&!['mega','all','chroma'].includes(settings.scope) ? button('all-scope','查看全部待打关卡','ep-light') : '') :
+          button('start', '开始试算', 'ep-primary')) +
         note(
           focus
             ? '显示战斗胜率。进入捕获阶段后，每次获胜有 ' + pct(db.chroma.catch) + ' 机会捕获。'
@@ -5345,7 +5444,7 @@
     function stage(x) {
       if (!loading || !root) return;
       const line = {
-        box: '寻找免费阵容',
+        box: '正在挑选队员',
         train: '比较培养方案',
         validate: '检查培养收益',
         audit: '独立复算',
@@ -5373,11 +5472,13 @@
     function stop() {
       if (!loading) return;
       loading.stop = true;
+      clearTimeout(loading.timer);
       loading.worker?.terminate();
       loading = null;
     }
     function start() {
       stop();
+      const selected=opponent;
       problem = '';
       tab = 'train';
       filter = 'all';
@@ -5391,29 +5492,36 @@
         paint();
         return;
       }
-      if (!view.targets.length) {
+      if (!view.targets.length || (quick && selected !== opponent)) {
         report = null;
+        if (quick && view.targets.length) problem='关卡进度已更新，请确认对手再试算。';
         paint();
         return;
       }
       const work = (loading = { stop: false }),
-        data = view,
+        data = quick ? {...view, targets:view.targets.filter(f=>f.key===opponent)} : view,
         id = sig,
         user = who,
-        opts = { ...settings };
-      if (opts.mode === 'long' && opts.road)
-        opts.merit = data.targets.every((f) => f.chroma) ? roadModel().cxMerit : roadModel().merit;
+        opts = quick ? {mode:'free',quality:'normal',road:false} : { ...settings };
       report = null;
       paint();
       const fail = (err) => {
         if (loading === work) {
           stop();
-          problem = '这次没有算完。' + text(err.message || err) + ' 请缩小范围或切换到快速模式。';
+          problem = '试算未完成。' + (err?.message || err || '请重新试算。');
           paint();
         }
       };
+      try {
+        if (opts.mode === 'long' && opts.road)
+          opts.merit = data.targets.every((f) => f.chroma) ? roadModel().cxMerit : roadModel().merit;
+      } catch (e) {
+        fail(e);
+        return;
+      }
       function finish(r) {
         if (work !== loading) return;
+        if (!r?.rows?.length) return fail('没有得到可用的队伍结果。');
         stop();
         let here;
         try {
@@ -5429,16 +5537,21 @@
         }
         stale = id !== here.key;
         report = r;
-        if (settings.scope === 'mega') tab = 'teams';
+        if (!quick && settings.scope === 'mega') tab = 'teams';
         savedAt = Date.now();
-        cacheOK = put(dataKey, { sig: id, result: r, time: savedAt });
+        if (!quick) cacheOK = put(dataKey, { sig: id, result: r, time: savedAt });
         paint();
       }
       async function fallback() {
         if (loading !== work || work.fallback) return;
         work.fallback = true;
+        clearTimeout(work.timer);
         work.worker?.terminate();
+        const now=root.querySelector('[data-now]');
+        if(now)now.textContent='正在本机直接试算…';
         try {
+          await new Promise(done=>setTimeout(done,16));
+          if(work.stop)return;
           const r = await engine.plan(data, opts, async (progress) => {
             if (work.stop) throw Error('已取消');
             stage(progress);
@@ -5461,14 +5574,20 @@
         const worker = (work.worker = new Worker(url));
         worker.onmessage = ({ data: m }) => {
           if (loading !== work || work.fallback) return;
-          if (m.error) fail(m.error);
-          else if (m.x) stage(m.x);
+          clearTimeout(work.timer);
+          if (m.error) fallback();
+          else if (m.x) {
+            stage(m.x);
+            work.timer=setTimeout(fallback,30000);
+          }
           else finish(m.result);
         };
         worker.onerror = (ev) => {
           ev.preventDefault();
           fallback();
         };
+        worker.onmessageerror = fallback;
+        work.timer=setTimeout(fallback,4000);
         worker.postMessage([db, data, opts]);
       } catch {
         fallback();
@@ -6014,16 +6133,17 @@
       const body = useRoad
         ? roadPanel()
         : loading
-          ? '<div class="ep-card hero"><b data-stage>正在准备队伍</b><progress max="1" value="0"></progress><div data-now>计算只在本机进行</div></div>' +
+          ? '<div class="ep-card hero" role="status"><b data-stage>正在准备队伍</b><progress max="1" value="0"></progress><div data-now>计算只在本机进行</div></div>' +
             button('cancel', '取消计算', 'ep-light') +
             note('可以先去看进化石。刷新游戏会中断计算。')
           : !view
             ? button('refresh', '刷新存档', 'ep-light')
+            : quick ? quickPanel()
             : report
               ? results()
               : home();
       root.innerHTML = (view && !loading ? roadSwitch() : '') + (problem ? note(text(problem), 'warm') : '') + body;
-      if (report && settings.scope === 'mega' && tab === 'teams' && !road.open && filter === 'all') {
+      if (!quick && report && settings.scope === 'mega' && tab === 'teams' && !road.open && filter === 'all') {
         const detail = root.querySelector('[data-fight]');
         if (detail) detail.open = true;
       }
@@ -6115,6 +6235,12 @@
     function optionChanged(ev) {
       const el = ev.target,
         k = el.dataset.key;
+      if (el.hasAttribute('data-opponent') && quick && !loading) {
+        opponent=el.value;
+        update();
+        root.querySelector('[data-opponent]')?.focus({preventScroll:true});
+        return;
+      }
       if (el.dataset.road) {
         roadChange(el);
         return;
@@ -6218,7 +6344,7 @@
         !report &&
         !loading &&
         hereData.key !== sig &&
-        (force ||
+        (quick || force ||
           !view ||
           JSON.stringify(hereData.data.raid) !== JSON.stringify(view.raid) ||
           hereData.data.targets.length !== view.targets.length ||
