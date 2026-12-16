@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.23.0
+// @version      1.24.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.23.0';
+  const VERSION = '1.24.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -25,7 +25,8 @@
     '/bundle/app.f62bce8f30.js': 'v0.6.247',
     '/bundle/app.21515a1bca.js': 'v0.6.248',
     '/bundle/app.784c82c0ab.js': 'v0.6.249',
-    '/bundle/app.c76e4027d8.js': 'v0.6.251'
+    '/bundle/app.c76e4027d8.js': 'v0.6.251',
+    '/bundle/app.4fd8e4e847.js': 'v0.6.252'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -264,6 +265,7 @@
       "24f827743367a34b8aee30df"
     ],
     "gems": [
+      "b337d2aef6f2dfb35255f556",
       "ab2a9084ac73e5a54edae3f0"
     ],
     "zones": [
@@ -284,6 +286,31 @@
   const RAID_246 = {gem:.03,shiny:.1,event:.075,from:30,step:.01,shinyFrom:5,shinyStep:.01};
   const RAID_248 = {...RAID_246,step:.005};
   const SPOT_246 = {rate:.01,gap:15,from:30,step:.005};
+  // 从 252 起，达到门槛的当次就增加概率。四种来源的未掉落计数分别管理。
+  const PITY_252 = {drops:'62a7983229f45035190dce16',raids:'6d3b4586b9bc16693672d6d0',gems:'b337d2aef6f2dfb35255f556'};
+  const RAID_252 = {...RAID_248,shinyFrom:10,inclusive:true};
+  const SPOT_252 = {...SPOT_246,from:35,inclusive:true};
+  const WILD_252 = {step:.005,from:{0.01:100,0.015:75,0.03:50}};
+  const GEODE_252 = {rate:.1,from:10,step:.025,inclusive:true};
+  function wildPityConfig(text){
+    const re=/\{STEP:([\d.]+),FROM:\{\.01:(\d+),\.015:(\d+),\.03:(\d+)\}\}/g;
+    const list=[...(text||'').matchAll(re)];
+    if(list.length!==1)return null;
+    const [raw,step,a,b,c]=list[0];
+    if(!/^(?:0|1|0?\.\d+)$/.test(step)||![a,b,c].every(v=>/^[1-9]\d{0,5}$/.test(v)))return null;
+    return {reference:text.replace(raw,'{STEP:.005,FROM:{.01:100,.015:75,.03:50}}'),
+      values:{step:+step,from:{0.01:+a,0.015:+b,0.03:+c}}};
+  }
+  function geodeConfig(text){
+    const re=/,MEGA_STONES:\{KEYS:\["aerodactylite","steelixite","sablenite"\],RATE:([\d.]+),PITY:\{FROM:(\d+),STEP:([\d.]+)\}\}/g;
+    const list=[...(text||'').matchAll(re)];
+    if(list.length!==1)return null;
+    const [raw,rate,from,step]=list[0];
+    if(![rate,step].every(v=>/^(?:0|1|0?\.\d+)$/.test(v))||!/^[1-9]\d{0,5}$/.test(from))return null;
+    // 将晶洞掉落字段单独取出，升阶倍率和其他地下规则继续按原始指纹校验。
+    return {reference:text.replace(raw,raw.slice(0,raw.indexOf('RATE:'))+'RATE:.1}'),
+      values:{rate:+rate,from:+from,step:+step,inclusive:true}};
+  }
   function spotConfig(text) {
     // 仅将这四个字面量还原为基准值，替换后的整个掉落算法仍须通过指纹检查。
     if(!text)return null;
@@ -323,24 +350,30 @@
     return {gem,shiny,event,from,step,shinyFrom,shinyStep};
   }
   // 各来源共用存档和随机序列，独立检查调用点。旧版与新版计数规则不能混用。
-  function stoneSupport(parts,hashes,bad,spotValues) {
+  function stoneSupport(parts,hashes,bad,spotValues,wildValues,geodeValues) {
     const good=(...keys)=>keys.every(k=>!!hashes[k]&&!bad.has(k));
     // 天气决定团战时段和路线效率，不参与野外、隐藏点和晶洞的掉落次数。
-    const pity=hashes.drops===PITY_RULES.drops;
+    const updated=hashes.drops===PITY_252.drops;
+    const pity=updated||hashes.drops===PITY_RULES.drops;
     const classic=good('clock','drops');
     const common=(pity||classic) && good('save','seed','stones');
     const config=pity ? chapterConfig(parts.raidConfig) : classic&&good('raidConfig') ? RAID_246 : null;
-    const raids=pity ? hashes.raids===PITY_RULES.raids : good('raids');
+    const raids=pity ? [PITY_RULES.raids,PITY_252.raids].includes(hashes.raids) : good('raids');
+    if(config&&pity&&hashes.raids===PITY_252.raids)config.inclusive=true;
     const ch=!!(common&&config&&raids&&good('weather','clock','raidRoll'));
-    const wild=common&&good('wildRoll');
+    const wild=common&&good('wildRoll')&&(!updated||!!wildValues);
     const spot=common&&good('spotRoll','take');
-    const geodes=common&&pity&&good('gems')&&RAID_CORE.rank.includes(hashes.rank);
-    return {prediction:ch||wild||spot||geodes,pity,config,ch,wild,spot,geodes,spotConfig:pity?spotValues:SPOT_246};
+    const geodes=common&&pity&&good('gems')&&RAID_CORE.rank.includes(hashes.rank)&&
+      ((hashes.gems===PITY_252.gems)===!!geodeValues);
+    return {prediction:ch||wild||spot||geodes,pity,config,ch,wild,spot,geodes,
+      wildConfig:updated?wildValues:null,geodeConfig:geodeValues,
+      spotConfig:updated?{...spotValues,inclusive:true}:pity?spotValues:SPOT_246};
   }
-  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js'];
+  const BUILD_252='/bundle/app.4fd8e4e847.js';
+  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',BUILD_252];
   const RAID_CORE={
-    adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4'],
-    forms:['5b92aa8055b7fa1f77f2e820','34f4db9777639c23d304a0e9'],
+    adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12'],
+    forms:['5b92aa8055b7fa1f77f2e820','34f4db9777639c23d304a0e9','ca472cb769e5c49b380fa20f'],
     rank:['9d1c3a6cdca9e9ac5b9a9dfa'],boss:['21c73a2dbbae39939d1f6d9c'],
     clock:['a3a6da9785d22944e7528733','dd437701a2c9022498688440']
   };
@@ -348,13 +381,16 @@
     {game:'93882602ea9f7b3422077c80',world:'40fc69a7802c99007743c2bb',zones:'41ef81796758b8f957d1889e',megaRaid:'6c1f4f15b113c6627c10dbad'},
     {game:'93882602ea9f7b3422077c80',world:'bf1e907a63f716e87af8f391',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'},
     {game:'d09c0e602426c6a4aadef346',world:'126be6224a49b7027ce2686d',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'},
-    {game:'3d0d81f261d290fae61529d7',world:'78cd1e01468bbf35cb4f6e39',zones:'7d8e28b584b90628ee0c2459',megaRaid:'a79ad226602296987c542997'}
+    {game:'3d0d81f261d290fae61529d7',world:'78cd1e01468bbf35cb4f6e39',zones:'7d8e28b584b90628ee0c2459',megaRaid:'a79ad226602296987c542997'},
+    {game:'37e3a2129b0a8dff47203a6c',world:'0d716b0d7e451484a10c14ab',zones:'7d8e28b584b90628ee0c2459',megaRaid:'a79ad226602296987c542997'}
   ];
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>{
     const modern=RAID_BUILDS.includes(path);
-    const config=RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
+    const learn252=path===BUILD_252;
+    const config=learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
-    return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,spotConfig:SPOT_246}];
+    return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
+      learn252,spotConfig:learn252?SPOT_252:SPOT_246,wildConfig:learn252?WILD_252:null,geodeConfig:learn252?GEODE_252:null}];
   }));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
   let pendingClient = null;
@@ -386,7 +422,7 @@
       default: return s;
     }
   }
-  // 已核对至 0.6.251。只对原始指纹不匹配的片段做第二次比对。
+  // 已核对至 0.6.252。只对原始指纹不匹配的片段做第二次比对。
   const ELITE_SHAPES={
     world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173','600a400f714439c4dff8d6b0'],
     game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e','48ff2f5dce0f280df493e2c3'],
@@ -545,13 +581,21 @@
     berry:['e9645a72af7e231c6dc83038','fd1fe3db694b24a4a050cf13'],
     tiers:['f6667583c8172e213116833a','08eb4659cc3da4a034f7d546']
   };
+  const RULE_DIGESTS_252={
+    game:['37e3a2129b0a8dff47203a6c','a38abdb24cc91b5bc3192c54'],
+    forms:['ca472cb769e5c49b380fa20f','338d39a4d9745075429e756e'],
+    adventure:['4a13caf8d07d23cb520fde12','a6fe9ba5b72e77939b8e259b'],
+    drops:[PITY_252.drops,'cb984a5184f91ffcb18c7af8'],
+    raids:[PITY_252.raids,'cd4757b05fc1d422ee7965d6'],
+    gems:[PITY_252.gems,'78e808719d24f17584d4efd0']
+  };
   async function matchRule(key,raw,text,encoder){
-    const pair=RULE_DIGESTS[key];
-    if(!pair||!raw||raw===pair[0])return raw;
+    const pairs=[RULE_DIGESTS[key],RULE_DIGESTS_252[key]].filter(Boolean);
+    if(!pairs.length||!raw||pairs.some(pair=>raw===pair[0]))return raw;
     const relevant=ruleText(key,text);
     if(!relevant)return raw;
     const digest=(await checksum(encoder.encode(canonical(relevant)))).slice(0,24);
-    return digest===pair[1]?pair[0]:raw;
+    return pairs.find(pair=>digest===pair[1])?.[0]||raw;
   }
 
   async function inspectClient(bytes,id) {
@@ -561,6 +605,9 @@
     const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set(), hashes = {}, matched=[];
     const spot=spotConfig(parts.drops);
     if(spot)parts.drops=spot.reference;
+    const wild=wildPityConfig(parts.drops),geode=geodeConfig(parts.rank);
+    if(wild)parts.drops=wild.reference;
+    if(geode)parts.rank=geode.reference;
     for (const name of Object.keys(CHECKSUMS)) {
       try {
         const text = parts[name];
@@ -575,14 +622,17 @@
       } catch { bad.add(name); }
     }
     const {modern,elite,weekly}=await verifyElite(parts,hashes,bad,encoder);
-    const support=stoneSupport(parts,hashes,bad,spot?.values||SPOT_246);
+    const learn252=hashes.game===RULE_DIGESTS_252.game[0];
+    const sameLearn=learn252===(hashes.forms===RULE_DIGESTS_252.forms[0]);
+    if(!sameLearn)bad.add('forms');
+    const support=stoneSupport(parts,hashes,bad,spot?.values||SPOT_246,wild?.values,geode?.values);
     const route246=(modern||WEEKLY_RULES.some(w=>hashes.world===w.world)) &&
       RAID_CORE.forms.includes(hashes.forms) && hashes.daily==='e11e8714b34494c16c7d9365';
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
     const gemPrices=matched.includes('rank')?gemPriceTable(parts.rank):undefined;
-    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite,weekly,matched,gemPrices,
+    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite:elite&&sameLearn,learn252,weekly,matched,gemPrices,
       changed:[...bad].filter(k=>!(route246&&k==='daily') && !(support.pity&&(
-        Object.hasOwn(PITY_RULES,k)&&hashes[k]===PITY_RULES[k] || k==='raidConfig'&&support.config)))};
+        Object.hasOwn(PITY_RULES,k)&&[PITY_RULES[k],PITY_252[k]].includes(hashes[k]) || k==='raidConfig'&&support.config)))};
   }
 
   async function probeClient(record) {
@@ -734,7 +784,7 @@
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
-  // 已按 0.6.251 核对章节、路段和图鉴条件。
+  // 已按 0.6.252 核对章节、路段和图鉴条件。
 
   const CHAPTERS = [
     {"ch":4,"key":"slowbronite","name":"呆壳兽进化石","where":"关都 · 粉红徽章 · 12-13号道路","when":"rain"},
@@ -906,12 +956,18 @@
     return n===null || s===null ? null : [n,s];
   }
 
-  function boostedRate(base,misses,limit,step) {
-    return Math.min(1,base+Math.max(0,misses+1-limit)*step);
+  function boostedRate(base,misses,limit,step,inclusive=false) {
+    return Math.min(1,base+Math.max(0,misses+1-limit+(inclusive?1:0))*step);
   }
 
   function chapterRate(config,shiny,misses) {
-    return boostedRate(config.gem,misses,shiny?config.shinyFrom:config.from,shiny?config.shinyStep:config.step);
+    return boostedRate(config.gem,misses,shiny?config.shinyFrom:config.from,shiny?config.shinyStep:config.step,config.inclusive);
+  }
+  function poolRate(rate,misses,config) {
+    return misses===null ? rate : boostedRate(rate,misses,config.from,config.step,config.inclusive);
+  }
+  function poolHint(misses,config) {
+    return '下次判定 '+Number((poolRate(config.rate,misses,config)*100).toFixed(4))+'% · 连续未出 '+misses+' 次';
   }
   function scanChapter(raid, wins, sample, ordinary, rare, streak=null, config=RAID_246) {
     const result = {};
@@ -941,7 +997,7 @@
     const stop = start + CAP;
     const split = source === "gem";
     for (let step = start; remaining.length && step < stop; ++step) {
-      const chance=misses===null ? rate : boostedRate(rate,misses,config.from,config.step);
+      const chance=poolRate(rate,misses,config);
       if (sample(source,tag,step,0) >= chance) {
         if (misses!==null) misses++;
         continue;
@@ -961,9 +1017,9 @@
     return drops;
   }
 
-  function scanWild(rule, battles, sample, normal, shiny) {
+  function scanWild(rule, battles, sample, normal, shiny, misses=null, config=null) {
     const pool = rule.gems.map(([key]) => ({key, need:missingColors(normal[key],shiny[key])}));
-    return projectPool("gem",rule.tag,battles,sample,pool,rule.rate);
+    return projectPool("gem",rule.tag,battles,sample,pool,rule.rate,misses,config);
   }
 
   function scanSpot({key}, attempts, sample, normal, shiny, misses=null, config=SPOT_246) {
@@ -972,7 +1028,7 @@
   }
 
   // 三颗石头共用至尊晶洞已开启数。池内只保留尚未集齐两种颜色的目标。
-  function addGeodeForecast(rows,save,seed) {
+  function addGeodeForecast(rows,save,seed,config=null) {
     const keys=['aerodactylite','steelixite','sablenite'];
     const group=keys.map(key=>rows.find(r=>r.key===key));
     const opened=save.under?.opened;
@@ -983,13 +1039,20 @@
     }
     const pool=group.map(r=>({key:r.key,need:missingColors(r.ownN,r.ownS)}));
     const sample=(_source,_tag,index,column)=>hash(seed+'|geode4|'+index+'|'+(20+column));
-    const hits=projectPool('gem','geode4',cnt,sample,pool,.1);
+    // 客户端先增加 opened[4] 再迁移旧计数，所以这里直接使用开洞前的 cnt。
+    const misses=config?readStreak(save.under,'stoneDry',group.some(r=>r.ownN||r.ownS)?0:cnt):null;
+    if(config&&misses===null){
+      for(const row of group)row.line='至尊晶洞保底计数异常';
+      return;
+    }
+    const hits=projectPool('gem','geode4',cnt,sample,pool,config?.rate??.1,misses,config);
     for(const row of group) {
       row.geode=true;
+      if(config)row.src='至尊晶洞 · 基础掉率 '+Number((config.rate*100).toFixed(4))+'%';
       row.cnt=cnt;
       setForecast(row,hits[row.key]||{},'','other');
       row.line='普通 '+row.n+' · 闪光 '+row.s;
-      row.hint='已开 '+cnt+' 个至尊晶洞 · 三颗共用掉落池，已集齐的会移出。';
+      row.hint=(config?poolHint(misses,config)+' · ':'')+'已开 '+cnt+' 个至尊晶洞 · 三颗共用掉落池，已集齐的会移出。';
     }
   }
 
@@ -1163,9 +1226,14 @@
     function habitat(rule) {
       const {tag,fam,when,gems} = rule;
       const cnt = counter(mega.n,tag);
-      const why = invalid(cnt,'野外有效战斗') || (!client.wild?'野外规则有变，暂停本项预测':'');
       const owned = prop => Object.fromEntries(gems.map(([key]) => [key,flags(key)[prop]]));
-      const forecast = why ? {} : scanWild(rule,cnt,sample,owned('ownN'),owned('ownS'));
+      const normal=owned('ownN'), shiny=owned('ownS'), limits=client.wildConfig;
+      const cfg=limits?{rate:rule.rate,from:limits.from[rule.rate]??Math.round(1.5/rule.rate),step:limits.step,inclusive:true}:null;
+      // X/Y 共用同一条未掉落记录，任一颗或任一颜色出货都清零。
+      const misses=cfg?readStreak(mega.nd,tag,gems.some(([key])=>normal[key]||shiny[key])?0:cnt):null;
+      const why = invalid(cnt,'野外有效战斗') || (!client.wild?'野外规则有变，暂停本项预测':'') ||
+        (cfg&&misses===null?'野外保底计数异常':'');
+      const forecast = why ? {} : scanWild(rule,cnt,sample,normal,shiny,misses,cfg);
       const where = routeLocations(tag) || rule.at?.map(placeLabel).join(' / ') || '主线野外不限路段，仅击败目标家族计数';
       const wrongArea = route.name && rule.at && !rule.at.some(x => x === at || x === route.name);
       const tip = route.special ? '当前处于特殊玩法，请回主线野外' :
@@ -1173,7 +1241,8 @@
       return gems.map(([key,name]) => {
         const colors = flags(key);
         const status = colors.ownN && colors.ownS ? '' : tip;
-        return setForecast({key,name,tag,fam,when:CH_W[when],where,cnt,status,...colors},
+        const hint=!why&&cfg&&!(colors.ownN&&colors.ownS)?poolHint(misses,cfg)+(gems.length>1?' · X/Y 共享':''):'';
+        return setForecast({key,name,tag,fam,when:CH_W[when],where,cnt,status,hint,...colors},
           forecast[key] || {},why,'wild');
       });
     }
@@ -1198,7 +1267,7 @@
       const forecast = why || pending != null ? {} : scanSpot(rule,cnt,sample,ownN,ownS,misses,client.spotConfig);
       const cfg=client.spotConfig;
       const hint=!why && pending==null && misses!==null && !(ownN&&ownS)
-        ? '下次判定 '+Number((boostedRate(cfg.rate,misses,cfg.from,cfg.step)*100).toFixed(4))+'% · 连续未出 '+misses+' 次' : '';
+        ? poolHint(misses,cfg) : '';
       return setForecast({
         key,name,cnt,ownN,ownS,pending,hint,where:placeLabel(rule.at),spotReady:!why,
         teamReady:team.every(([id])=>present.has(id)),
@@ -1207,7 +1276,7 @@
     }
 
     const other=milestoneProgress(save,mons,gate,flags);
-    if (!gate && client.geodes) addGeodeForecast(other,save,seed);
+    if (!gate && client.geodes) addGeodeForecast(other,save,seed,client.geodeConfig);
     return {
       progress:{unlocked,problem}, ch:CHAPTERS.map(chapter), wild:WILDS.flatMap(habitat),
       spot:SPOTS.map(hidden), other
@@ -5310,8 +5379,8 @@
         throw Error(
           c.mode === 'checked' && clientFor(b).elite ? '队伍或图鉴数据不完整，已暂停试算' : checkMessage(c, 'elite'),
         );
-      if (!!db.modern !== !!c.modern || priceSource!==c.gemPrices) {
-        db = eliteRules(c.modern);
+      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || priceSource!==c.gemPrices) {
+        db = eliteRules(c.modern,c.learn252);
         priceSource=c.gemPrices;
         if(priceSource)db.gemPrices=priceSource.slice();
         engine = createPlanner(db);
@@ -6440,7 +6509,7 @@
         lastCheck = checkKey;
         root = here;
         if (!db) {
-          db = eliteRules(status.modern);
+          db = eliteRules(status.modern,status.learn252);
           engine = createPlanner(db);
           const stored = get(prefKey) || {};
           settings = { ...defaults, ...stored };
@@ -11156,11 +11225,51 @@
   }; }
 
   // 新版追加形态和招式，旧版继续使用原索引。
-  function eliteRules(modern) {
+  const FORM_MOVES_252={
+    42101:[[1,1],[6,537],[15,230],[20,8],[30,17],[35,16],[54,22]],
+    52101:[[1,73],[8,127],[15,105],[30,549],[50,100]],
+    66601:[[1,1],[6,67],[11,73],[15,62],[19,69],[24,467],[29,70],[33,64],[37,185],[42,42],[47,77],[55,43]],
+    66602:[[1,1],[6,67],[11,73],[16,62],[20,69],[24,467],[29,70],[34,64],[38,185],[42,42],[47,77],[55,43]],
+    66603:[[1,1],[6,67],[10,73],[15,62],[20,69],[24,467],[28,70],[33,64],[37,185],[41,42],[46,77],[55,43]],
+    66604:[[1,1],[6,67],[10,73],[15,62],[20,69],[24,467],[28,70],[33,64],[38,185],[42,42],[46,77],[55,43]],
+    66605:[[1,1],[6,67],[10,73],[15,62],[20,69],[25,467],[29,70],[33,64],[38,185],[43,42],[47,77],[55,43]],
+    66606:[[1,1],[6,67],[11,73],[15,62],[19,69],[24,467],[29,70],[33,64],[37,185],[42,42],[47,77],[55,43]],
+    66607:[[1,1],[6,67],[11,73],[16,62],[20,69],[24,467],[29,70],[34,64],[38,185],[42,42],[47,77],[55,43]],
+    66608:[[1,1],[6,67],[10,73],[15,62],[20,69],[24,467],[28,70],[33,64],[38,185],[42,42],[46,77],[55,43]],
+    66609:[[1,1],[6,67],[10,73],[15,62],[20,69],[25,467],[29,70],[33,64],[38,185],[42,42],[46,77],[55,43]],
+    66610:[[1,1],[6,67],[11,73],[15,62],[19,69],[24,467],[28,70],[32,64],[37,185],[42,42],[46,77],[55,43]],
+    66611:[[1,1],[6,67],[11,73],[15,62],[19,69],[24,467],[29,70],[33,64],[37,185],[42,42],[47,77],[55,43]],
+    66612:[[1,1],[6,67],[11,73],[16,62],[20,69],[24,467],[29,70],[34,64],[38,185],[42,42],[47,77],[55,43]],
+    66613:[[1,1],[6,67],[10,73],[15,62],[20,69],[24,467],[28,70],[33,64],[38,185],[42,42],[46,77],[55,43]],
+    66614:[[1,1],[6,67],[10,73],[15,62],[20,69],[25,467],[29,70],[33,64],[38,185],[43,42],[47,77],[55,43]],
+    66615:[[1,1],[6,67],[11,73],[15,62],[19,69],[24,467],[29,70],[33,64],[37,185],[42,42],[47,77],[55,43]],
+    66616:[[1,1],[6,67],[11,73],[16,62],[20,69],[24,467],[29,70],[34,64],[38,185],[43,42],[48,77],[55,43]],
+    66617:[[1,1],[6,67],[10,73],[15,62],[20,69],[24,467],[29,70],[34,64],[38,185],[42,42],[47,77],[55,43]],
+    66618:[[1,1],[6,67],[10,73],[15,62],[20,69],[24,467],[28,70],[33,64],[38,185],[42,42],[46,77],[55,43]],
+    66619:[[1,1],[6,67],[10,73],[15,62],[20,69],[25,467],[29,70],[33,64],[38,185],[43,42],[47,77],[55,43]],
+    66801:[[1,1],[5,28],[11,56],[16,93],[23,269],[30,469],[35,216],[40,38],[44,102],[48,208],[53,213],[68,41]],
+    66901:[[1,1],[5,3],[9,492],[15,6],[20,185],[24,8],[30,190],[36,17],[41,193],[54,306],[74,26]],
+    66902:[[1,1],[6,3],[10,492],[15,6],[20,185],[24,8],[30,190],[36,17],[41,193],[54,306],[74,26]],
+    66903:[[1,1],[6,3],[10,492],[15,6],[20,185],[25,8],[30,190],[36,17],[41,193],[54,306],[74,26]],
+    66904:[[1,1],[6,3],[11,492],[15,6],[19,185],[24,8],[30,190],[36,17],[41,193],[54,306],[74,26]],
+    67001:[[1,1],[5,3],[9,492],[15,6],[20,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
+    67002:[[1,1],[6,3],[10,492],[15,6],[20,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
+    67003:[[1,1],[6,3],[11,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
+    67004:[[1,1],[5,3],[10,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
+    67101:[[1,1],[6,3],[10,492],[15,6],[20,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
+    67102:[[1,1],[6,3],[11,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
+    67103:[[1,1],[5,3],[10,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
+    67104:[[1,1],[5,3],[10,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
+  };
+  function eliteRules(modern,learn252=false) {
     const d=readEliteData();
     if (!modern) return d;
     const update={"mon":{"name":"阿尔宙斯 (妖精)","types":["fairy"],"stats":[120,120,120,120,120,120],"lg":true,"sp":493,"root":493,"reg":"sinnoh","rank":["fairy:3"],"moves":[[1,257],[15,215],[19,101],[23,93],[28,158],[33,213],[50,443],[70,295],[90,682]]},"move":{"type":"fairy","phys":false,"p":100,"acc":0.890909090909091},"drives":[{"id":64901,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64902,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64903,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64904,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]}]};
     d.modern=true; d.mons[49317]=update.mon;
+    if(learn252){
+      d.learn252=true;
+      for(const [id,moves] of Object.entries(FORM_MOVES_252))d.mons[id].moves=moves;
+    }
     d.moveIndex["judgment-fairy"]=d.moves.push(update.move)-1;
     d.drives=update.drives;
     for(const z of d.drives) d.chroma.knobs[z.id]=z.bonus;
