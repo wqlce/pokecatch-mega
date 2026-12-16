@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.22.0
+// @version      1.22.1
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.22.0';
+  const VERSION = '1.22.1';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -24,7 +24,8 @@
     '/bundle/app.0858e68d80.js': 'v0.6.246',
     '/bundle/app.f62bce8f30.js': 'v0.6.247',
     '/bundle/app.21515a1bca.js': 'v0.6.248',
-    '/bundle/app.784c82c0ab.js': 'v0.6.249'
+    '/bundle/app.784c82c0ab.js': 'v0.6.249',
+    '/bundle/app.c76e4027d8.js': 'v0.6.251'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -268,7 +269,7 @@
   };
   // 只在算法与计数方式匹配时读取这组参数。下载的游戏代码仅作文本比对。
   const PITY_RULES = {
-    clock:'a3a6da9785d22944e7528733', drops:'957f2b2df6f1e3d031438dc6', raids:'5ee1c94ceefccdb2366ae220'
+    drops:'957f2b2df6f1e3d031438dc6', raids:'5ee1c94ceefccdb2366ae220'
   };
   const RAID_246 = {gem:.03,shiny:.1,event:.075,from:30,step:.01,shinyFrom:5,shinyStep:.01};
   const RAID_248 = {...RAID_246,step:.005};
@@ -314,26 +315,30 @@
   // 各来源共用存档和随机序列，独立检查调用点。旧版与新版计数规则不能混用。
   function stoneSupport(parts,hashes,bad,spotValues) {
     const good=(...keys)=>keys.every(k=>!!hashes[k]&&!bad.has(k));
-    const pity=hashes.drops===PITY_RULES.drops && hashes.clock===PITY_RULES.clock;
+    // 天气决定团战时段和路线效率，不参与野外、隐藏点和晶洞的掉落次数。
+    const pity=hashes.drops===PITY_RULES.drops;
     const classic=good('clock','drops');
     const common=(pity||classic) && good('save','seed','stones');
     const config=pity ? chapterConfig(parts.raidConfig) : classic&&good('raidConfig') ? RAID_246 : null;
     const raids=pity ? hashes.raids===PITY_RULES.raids : good('raids');
-    const ch=!!(common&&config&&raids&&good('weather','raidRoll'));
+    const ch=!!(common&&config&&raids&&good('weather','clock','raidRoll'));
     const wild=common&&good('wildRoll');
     const spot=common&&good('spotRoll','take');
-    const geodes=common&&pity&&good('gems')&&hashes.rank==='9d1c3a6cdca9e9ac5b9a9dfa';
+    const geodes=common&&pity&&good('gems')&&RAID_CORE.rank.includes(hashes.rank);
     return {prediction:ch||wild||spot||geodes,pity,config,ch,wild,spot,geodes,spotConfig:pity?spotValues:SPOT_246};
   }
-  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js'];
+  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js'];
   const RAID_CORE={
-    adventure:'141d4c5edf8ceb8591b62dc5',forms:'5b92aa8055b7fa1f77f2e820',
-    rank:'9d1c3a6cdca9e9ac5b9a9dfa',boss:'21c73a2dbbae39939d1f6d9c',clock:PITY_RULES.clock
+    adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4'],
+    forms:['5b92aa8055b7fa1f77f2e820','34f4db9777639c23d304a0e9'],
+    rank:['9d1c3a6cdca9e9ac5b9a9dfa'],boss:['21c73a2dbbae39939d1f6d9c'],
+    clock:['a3a6da9785d22944e7528733','dd437701a2c9022498688440']
   };
   const WEEKLY_RULES=[
     {game:'93882602ea9f7b3422077c80',world:'40fc69a7802c99007743c2bb',zones:'41ef81796758b8f957d1889e',megaRaid:'6c1f4f15b113c6627c10dbad'},
     {game:'93882602ea9f7b3422077c80',world:'bf1e907a63f716e87af8f391',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'},
-    {game:'d09c0e602426c6a4aadef346',world:'126be6224a49b7027ce2686d',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'}
+    {game:'d09c0e602426c6a4aadef346',world:'126be6224a49b7027ce2686d',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'},
+    {game:'3d0d81f261d290fae61529d7',world:'78cd1e01468bbf35cb4f6e39',zones:'7d8e28b584b90628ee0c2459',megaRaid:'a79ad226602296987c542997'}
   ];
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>{
     const modern=RAID_BUILDS.includes(path);
@@ -371,13 +376,13 @@
       default: return s;
     }
   }
-  // 0.6.246 至 0.6.249 使用同一组实战数据。只对原始指纹不匹配的片段做第二次比对。
+  // 已核对至 0.6.251。只对原始指纹不匹配的片段做第二次比对。
   const ELITE_SHAPES={
-    world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173'],
-    game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e'],
-    adventure:['bfcfe896f5005da375b0a955'],boss:['74a47124b579f163693f3d86'],
+    world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173','600a400f714439c4dff8d6b0'],
+    game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e','48ff2f5dce0f280df493e2c3'],
+    adventure:['bfcfe896f5005da375b0a955','1fa477e4075ff1e897769193'],boss:['74a47124b579f163693f3d86'],
     levels:['afb6520c6861fee5d27df376'],weather:['5259d651417c6524ec09dadb'],
-    clock:['67cb0dbb352ae7e9d6731940'],dex:['485e925a04547977a7b93225'],
+    clock:['67cb0dbb352ae7e9d6731940','7d207c22a0e982fb65ad7bec'],dex:['485e925a04547977a7b93225'],
     zones:['3b85f4d35f7b5e8e66079904','a522de93cc43f120d40ca104']
   };
   async function verifyElite(parts,hashes,bad,encoder) {
@@ -387,7 +392,7 @@
     const checked=new Set();
     for(const k of keys){
       if(!hashes[k])continue;
-      if(Object.hasOwn(RAID_CORE,k)?hashes[k]===RAID_CORE[k]:
+      if(Object.hasOwn(RAID_CORE,k)?RAID_CORE[k].includes(hashes[k]):
          Object.hasOwn(WEEKLY_RULES[0],k)?WEEKLY_RULES.some(x=>x[k]===hashes[k]):!bad.has(k)){
         checked.add(k);continue;
       }
@@ -405,6 +410,7 @@
       hashes.megaRaid===w.megaRaid && (w.zones===hashes.zones||
         (!WEEKLY_RULES.some(x=>x.zones===hashes.zones)&&checked.has('zones'))));
     const elite=modern&&keys.every(k=>k==='megaRaid'||checked.has(k));
+    if(checked.has('clock'))bad.delete('clock');
     if(modern){
       for(const k of checked)if(k!=='megaRaid'||weekly)bad.delete(k);
       if(!weekly)bad.add('megaRaid');
@@ -428,7 +434,7 @@
     const {modern,elite,weekly}=await verifyElite(parts,hashes,bad,encoder);
     const support=stoneSupport(parts,hashes,bad,spot?.values||SPOT_246);
     const route246=(modern||WEEKLY_RULES.some(w=>hashes.world===w.world)) &&
-      hashes.forms==='5b92aa8055b7fa1f77f2e820' && hashes.daily==='e11e8714b34494c16c7d9365';
+      RAID_CORE.forms.includes(hashes.forms) && hashes.daily==='e11e8714b34494c16c7d9365';
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
     return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite,weekly,
       changed:[...bad].filter(k=>!(route246&&k==='daily') && !(support.pity&&(
@@ -584,7 +590,7 @@
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
-  // 已按 0.6.249 核对章节、路段和图鉴条件。
+  // 已按 0.6.251 核对章节、路段和图鉴条件。
 
   const CHAPTERS = [
     {"ch":4,"key":"slowbronite","name":"呆壳兽进化石","where":"关都 · 粉红徽章 · 12-13号道路","when":"rain"},

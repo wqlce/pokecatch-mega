@@ -151,15 +151,19 @@ test('徽章图和奖励名称不影响试算，章节数值和伤害变化仍�
 });
 test('周团战独立校验，缺少战斗算法或改动通用属性仍暂停精英',async()=>{
   const base=Object.fromEntries(Object.entries(api.CHECKSUMS).map(([k,v])=>[k,v[0]]));
-  async function trial(overrides){
-    const hashes={...base,...api.RAID_CORE,...api.WEEKLY_RULES.at(-1),...overrides};
+  async function trial(overrides,version=-1){
+    const core=Object.fromEntries(Object.entries(api.RAID_CORE).map(([k,values])=>[k,values.at(version)]));
+    const hashes={...base,...core,...api.WEEKLY_RULES.at(version),...overrides};
     const bad=new Set(Object.keys(base).filter(k=>base[k]!==hashes[k]));
     return api.verifyElite({},hashes,bad,null);
   }
-  assert.equal((await trial({})).weekly,true);
+  for(const version of [0,-1]){
+    const result=await trial({},version);
+    assert(result.elite && result.weekly && result.modern);
+  }
   const c=await trial({megaRaid:'changed'});
   assert(c.elite&&!c.weekly);
-  for(const k of ['damage','levels','rank','adventure','boss','zones','slots']){
+  for(const k of ['damage','levels','rank','adventure','boss','zones','slots','clock','forms']){
     assert.equal((await trial({[k]:undefined})).elite,false,k);
   }
 });

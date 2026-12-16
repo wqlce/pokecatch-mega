@@ -22,7 +22,7 @@ const save = () => ({
 });
 
 test('新构建启用进化石保底，旧构建继续沿用原掉率，精英独立校验',()=>{
-  for (const build of [latest, '/bundle/app.f62bce8f30.js',current]) {
+  for (const build of [latest, '/bundle/app.f62bce8f30.js',current,'/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js']) {
     const client = clientFor(build);
     assert(client.prediction && client.pity && client.elite && client.modern);
   }
@@ -69,7 +69,7 @@ test('接受合法平衡调整，公式、重复字段、非整数门槛和越�
 });
 
 test('独立规则异常只暂停对应来源，共用随机序列异常停止全部预测',()=>{
-  const checks=['save','seed','stones','weather','raidRoll','wildRoll','spotRoll','take','gems'];
+  const checks=['save','seed','stones','weather','clock','raidRoll','wildRoll','spotRoll','take','gems'];
   const hashes={...Object.fromEntries(checks.map(k=>[k,'known'])),...PITY_RULES,rank:'9d1c3a6cdca9e9ac5b9a9dfa'};
   const flags=(bad,raidConfig=configText)=>{
     const c=stoneSupport({raidConfig},hashes,new Set(bad));
@@ -78,6 +78,8 @@ test('独立规则异常只暂停对应来源，共用随机序列异常停止�
   assert.deepEqual(flags([]),[true,true,true,true]);
   assert.deepEqual(flags([],configText.replace('STEP:.005','STEP:calc()')),[false,true,true,true]);
   assert.deepEqual(flags(['raidRoll']),[false,true,true,true]);
+  assert.deepEqual(flags(['clock']),[false,true,true,true]);
+  assert.deepEqual(flags(['weather']),[false,true,true,true]);
   assert.deepEqual(flags(['wildRoll']),[true,false,true,true]);
   assert.deepEqual(flags(['take']),[true,true,false,true]);
   assert.deepEqual(flags(['gems']),[true,true,true,false]);
