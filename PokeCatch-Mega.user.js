@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.22.1
+// @version      1.23.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.22.1';
+  const VERSION = '1.23.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -29,13 +29,22 @@
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
-  function canonical(text) {
+  function canonical(text,block=false) {
     const names = new Map(), out = [], stack = [];
     const token = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[a-zA-Z_$][\w$]*|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|\s+|./gy;
     const literal = /(?:\\[\s\S]|[^$\x60\\]|\$(?!\{))*(?:\$\{|\x60)/gy;
     const regex = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[igmsuy]*/gy;
     let tpl = false, prev = '', depth = 0, i = 0;
     while (i < text.length) {
+      if(!tpl && text.startsWith('/*',i)){
+        const end=text.indexOf('*/',i+2);
+        if(end<0)throw Error('注释不完整');
+        i=end+2;continue;
+      }
+      if(!tpl && text.startsWith('//',i)){
+        const end=text.indexOf('\n',i+2);
+        i=end<0?text.length:end+1;continue;
+      }
       const re = tpl ? literal : (text[i]==='/' && /^(?:return|=>|[=(!,?:;|&])$/.test(prev) ? regex : token);
       re.lastIndex = i;
       const m = re.exec(text);
@@ -53,6 +62,7 @@
       if (w==='\x60') tpl = true;
       if (w==='{') depth++;
       if (w==='}' && --depth===stack[stack.length-1]) {stack.pop();tpl = true}
+      if (block && w==='}' && depth===0) return i;
       if (w===';') names.clear();
       if (w.length<=3 && /^[a-zA-Z_$]/.test(w) &&
           !/^(?:if|do|for|let|var|new|in|of|try|get|set)$/.test(w) &&
@@ -63,7 +73,7 @@
       } else out.push(w);
       prev = w;
     }
-    if (tpl || stack.length) throw Error('代码片段不完整');
+    if (block || tpl || stack.length) throw Error('代码片段不完整');
     return out.join('');
   }
 
@@ -410,24 +420,157 @@
       hashes.megaRaid===w.megaRaid && (w.zones===hashes.zones||
         (!WEEKLY_RULES.some(x=>x.zones===hashes.zones)&&checked.has('zones'))));
     const elite=modern&&keys.every(k=>k==='megaRaid'||checked.has(k));
-    if(checked.has('clock'))bad.delete('clock');
-    if(modern){
-      for(const k of checked)if(k!=='megaRaid'||weekly)bad.delete(k);
-      if(!weekly)bad.add('megaRaid');
-    }
+    // 保留每项的独立结论，配队规则改变时已核对的天气和路段仍能使用。
+    for(const k of checked)if(k!=='megaRaid'||weekly)bad.delete(k);
+    if(modern&&!weekly)bad.add('megaRaid');
     return {modern,elite,weekly};
   }
+  // 价格仅用于培养成本折算。只接受五档正整数价格，拒绝表达式、重复字段和异常范围。
+  function gemPriceTable(text){
+    const found=text?.match(/,GEM_PRICE:/g);
+    if(found?.length!==1)return null;
+    const values=text.match(/,GEM_PRICE:\[([\d.e,]{9,80})\],/)?.[1].split(',');
+    if(values?.length!==5 || !values.every(x=>/^[1-9]\d*(?:\.\d+)?(?:e\d+)?$/.test(x)))return null;
+    const prices=values.map(Number);
+    return prices.every(x=>Number.isSafeInteger(x)&&x>0&&x<=1e9)?prices:null;
+  }
+  // 备用指纹排除展示与无关方法，保留关键公式、条件、调用点和导出绑定。
+  // 用游戏实际导出的名称定位方法，不能依赖压缩器分配的局部变量名。
+  const AUX_METHODS = {
+    clock:'forecast changes hours',
+    game:'ledgerGaps stampLedger coinIn coinOut tradePreview tradeBlock shinyTradeBase setFav takeOutMon putInMon originOf penOffer buyPenSlot feedDittoBerry toPension fromPension swapPension reorderPension pensionTick usePensionBerry openEgg hatchEgg giftEgg releaseMon',
+    adventure:'npcTrade startFete15 startTower leaveTower chooseRiddle townOdds',
+    zones:'record flush loadBoard board whenText',
+    megaRaid:'loadWeek',
+    drops:'homeOf',
+    gems:'buyGem offer reroll buySlot'
+  };
+  function omitAuxiliary(key,s) {
+    const fields=AUX_METHODS[key];
+    if(!fields)return s;
+    const exportAt={game:'.Game={',adventure:'.Adventure={',zones:'.LegendZones={'}[key];
+    const at=exportAt?s.lastIndexOf(exportAt):s.lastIndexOf('return{');
+    if(at<0)return '';
+    const header=s.slice(at), ranges=[];
+    for(const field of fields.split(' ')){
+      const id=header.match(new RegExp('[,{]'+field+':([\\w$]+)[,}]'))?.[1];
+      if(!id)continue;
+      const mark='function '+id+'(', start=s.indexOf(mark);
+      if(start<0 || start>=at || start!==s.lastIndexOf(mark))continue;
+      const brace=s.indexOf('){',start+mark.length)+1;
+      if(!brace || brace-start>160)continue;
+      const end=brace+canonical(s.slice(brace),true);
+      if(end>at || end-brace>10000)return '';
+      ranges.push([start,end]);
+    }
+    ranges.sort((a,b)=>a[0]-b[0]);
+    let pos=0,out='';
+    for(const [start,end] of ranges){
+      if(start<pos)return '';
+      out+=s.slice(pos,start)+(key==='clock'?'':';');
+      pos=end;
+    }
+    return out+s.slice(pos);
+  }
+  function ruleText(key,s) {
+    if(!s)return '';
+    // 模块结束后插入独立功能，不影响已识别的模块。天气包含两个连续模块。
+    if(Object.hasOwn(AUX_METHODS,key)||['forms','raids','status'].includes(key)){
+      const start=key==='clock'?s.indexOf('.WEATHER=function()'):0;
+      const end=start>=0?s.indexOf('}}()',start):-1;
+      if(end<0 || !/^[,;]/.test(s.slice(end+4)))return '';
+      if(/\.(?:Mega|Adventure|Game|LegendZones|Underground|WEATHER|CONFIG)\b/.test(s.slice(end+4)))return '';
+      s=s.slice(0,end+4);
+    }
+    s=omitAuxiliary(key,s);
+    if(!s)return '';
+    // 只处理展示字段。地点名、徽章名、招式键和条件文本中的枚举仍参与比对。
+    const label=/(^|[,{])(name|icon|color|sprite):"(?:[^"\\]|\\.)*"/g;
+    const media=/(src|source):"(?:assets\/(?:bg\/scenes|badges)|output\/imagegen)\/[^"\\]*"/g;
+    switch(key){
+      case 'world': {
+        const i=s.indexOf(',REGIONS:[');
+        if(i<0||i>50000||!s.startsWith('.STORY={TRAINER_CLASSES:'))return '';
+        // 训练家名字、普通对手库、城镇交易、徽章图片在地区表之前。保留地区、章节、路段、室内判定和性格。
+        return s.slice(i).replace(media,'$1:""').replace(/,crew:![01]/g,'')
+          .replace(/,(?:color|sprite):"[^"\\]*"/g,'').replace('.SCENES=',';.SCENES=');
+      }
+      case 'clock':
+        return s.replace(/,forecast:[\w$]+,(?:changes:[\w$]+,)?hours:[\w$]+,info:/,',info:')
+          .replace(label,'$1$2:""');
+      case 'weather': case 'moves': case 'dex': case 'tiers':
+        return s.replace(label,'$1$2:""');
+      case 'status':
+        return s.replace(label,'$1$2:""').replace(/((?:tag|got|stuck|hurt|end|block):[\w$]+\()"(?:[^"\\]|\\.)*"\)/g,'$1"")');
+      case 'forms': case 'stones':
+        // 保留石头和形态映射，忽略物品翻译表。
+        return s.replace(/\.ITEM_NAMES=Object\.assign\([^;]{1,6000}?\}\)/,'.ITEM_NAMES={}')
+          .replace(/,[\w$]+=[\w$]+=>[\w$]+\[[\w$]+\]\?\.drive\?\?null,/g,',')
+          .replace(/,driveOf:[\w$]+,hatchForm:/,',hatchForm:').replace(/,slugOf:[\w$]+=>[\w$]+\[[\w$]+\]\?\.slug,tagOf:/,',tagOf:');
+      case 'game':
+        return s.replace('.Game={get S()', ';.Game={get S()');
+      case 'adventure':
+        return eliteShape(key,s).replace(/,[\w$]+\.crew&&\([\w$]+\.crew=![01]\)/g,'')
+          .replace(/(\.trainerFor\([^;]{1,140}?\.types),[\w$]+\)(?=,[\w$]+=[\w$]+\.team\?)/g,'$1)');
+      case 'zones':
+        return eliteShape(key,s).replace(/([,{])text:"(?:[^"\\]|\\.)*"/g,'$1text:""');
+      case 'rank':
+        if(!gemPriceTable(s))return '';
+        return s.replace(/,GEM_PRICE:\[[\d.e,]+\]/,',GEM_PRICE:[]')
+          .replace(/,(OFFER|OFFER_HOURS|REROLL):[\d.e]+(?=,)/g,',$1:0');
+      case 'accuracy': return s.replace(/,MULTI_HIT_GAP_MS:\d+,/,',');
+      case 'berry': return s.includes(',BUFF_BERRIES:')?s.slice(s.indexOf(',BUFF_BERRIES:')).replace(label,'$1$2:""'):'';
+      default: return s;
+    }
+  }
+  // [已核对的原始指纹, 同一模块去除展示与无关方法后的指纹]。第二次比对也必须精确匹配。
+  const RULE_DIGESTS = {
+    clock:['dd437701a2c9022498688440','df654488ec73132b49a471fc'],
+    weather:['bc22545322d210423e533662','1ea4a4f59fa2726079439317'],
+    game:['3d0d81f261d290fae61529d7','2ec4dd0d49d51aa52e1c5ad6'],
+    adventure:['bb468b0159642d66d3db5fc4','5b86639d19d23527bb04361f'],
+    world:['78cd1e01468bbf35cb4f6e39','74ab4fb6db5890fb6a873e7e'],
+    gems:['ab2a9084ac73e5a54edae3f0','08013bed1505bf02b4b0f200'],
+    rank:['9d1c3a6cdca9e9ac5b9a9dfa','aedd49314fbf0424ce7f075e'],
+    forms:['34f4db9777639c23d304a0e9','a048245ffe5ee49461292077'],
+    stones:['8b0c16c3875255dafcc79f77','99f969bc9f9860038e891007'],
+    raids:['5ee1c94ceefccdb2366ae220','1e7aa49581d9453ec44378ab'],
+    drops:['957f2b2df6f1e3d031438dc6','3f1fd60b134eb085d276cd6d'],
+    megaRaid:['a79ad226602296987c542997','1a52c9a6c01846c19d0974ec'],
+    zones:['7d8e28b584b90628ee0c2459','e5fa2ba13a42965cb75813e2'],
+    moves:['b57b9c1e72b4f7e917fea6b8','aca816b6d90d5717055a134f'],
+    dex:['87bed544e65a8da5a870954a','b7e396b4b9cf796090302f94'],
+    status:['6116d8826f65c690bf67b03c','ae72855f4c6bbf21c94906f8'],
+    accuracy:['d781d104da8dba60fae51697','2cac7981e3e58a7a926ae666'],
+    berry:['e9645a72af7e231c6dc83038','fd1fe3db694b24a4a050cf13'],
+    tiers:['f6667583c8172e213116833a','08eb4659cc3da4a034f7d546']
+  };
+  async function matchRule(key,raw,text,encoder){
+    const pair=RULE_DIGESTS[key];
+    if(!pair||!raw||raw===pair[0])return raw;
+    const relevant=ruleText(key,text);
+    if(!relevant)return raw;
+    const digest=(await checksum(encoder.encode(canonical(relevant)))).slice(0,24);
+    return digest===pair[1]?pair[0]:raw;
+  }
+
   async function inspectClient(bytes,id) {
     if (!bytes.byteLength || bytes.byteLength>12582912 || !(await checksum(bytes)).startsWith(id))
       throw Error('构建文件不匹配');
     const code = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-    const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set(), hashes = {};
+    const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set(), hashes = {}, matched=[];
     const spot=spotConfig(parts.drops);
     if(spot)parts.drops=spot.reference;
     for (const name of Object.keys(CHECKSUMS)) {
       try {
         const text = parts[name];
         hashes[name]=text && (await checksum(encoder.encode(canonical(text)))).slice(0,24);
+        if(hashes[name] && !CHECKSUMS[name].includes(hashes[name])) {
+          try {
+            const known=await matchRule(name,hashes[name],text,encoder);
+            if(known!==hashes[name]){matched.push(name);hashes[name]=known;}
+          } catch { /* 无法确定边界时，仍按原始指纹校验 */ }
+        }
         if (!hashes[name] || !CHECKSUMS[name].includes(hashes[name])) bad.add(name);
       } catch { bad.add(name); }
     }
@@ -436,7 +579,8 @@
     const route246=(modern||WEEKLY_RULES.some(w=>hashes.world===w.world)) &&
       RAID_CORE.forms.includes(hashes.forms) && hashes.daily==='e11e8714b34494c16c7d9365';
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
-    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite,weekly,
+    const gemPrices=matched.includes('rank')?gemPriceTable(parts.rank):undefined;
+    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite,weekly,matched,gemPrices,
       changed:[...bad].filter(k=>!(route246&&k==='daily') && !(support.pity&&(
         Object.hasOwn(PITY_RULES,k)&&hashes[k]===PITY_RULES[k] || k==='raidConfig'&&support.config)))};
   }
@@ -2005,7 +2149,8 @@
     const {problem,unlocked} = rows.progress;
     const notice = problem || ('游戏 '+c.label+' · '+(unlocked ? '已通关卡洛斯联盟' : '卡洛斯联盟尚未通关'));
     const warning = problem || !unlocked ? '<div class="warn">'+notice+'</div>' : '';
-    const info=summary?'<div class="mmeta" data-build-check>兼容检查 · '+summary+'</div>':'';
+    const title=c.mode==='checked'&&!c.changed.length&&c.prediction&&c.elite?'已自动兼容':'兼容检查';
+    const info=summary?'<div class="mmeta" data-build-check>'+title+' · '+summary+'</div>':'';
     drawPanel(info+warning+panelSections(rows),warning ? '进化石' : notice);
   }
 
@@ -4055,6 +4200,7 @@
     let root = null,
       engine = null,
       db = null,
+      priceSource,
       report = null,
       view = null,
       settings = null,
@@ -5164,8 +5310,10 @@
         throw Error(
           c.mode === 'checked' && clientFor(b).elite ? '队伍或图鉴数据不完整，已暂停试算' : checkMessage(c, 'elite'),
         );
-      if (!!db.modern !== !!c.modern) {
+      if (!!db.modern !== !!c.modern || priceSource!==c.gemPrices) {
         db = eliteRules(c.modern);
+        priceSource=c.gemPrices;
+        if(priceSource)db.gemPrices=priceSource.slice();
         engine = createPlanner(db);
         atlas = null;
         resetRoad();
@@ -11039,7 +11187,8 @@
     compatibility() {
       const c=clientState(bundlePath(),readSnapshot().save);
       return {build:c.path?.split('.')[1]||'',mode:c.mode,prediction:c.prediction,elite:c.elite,weekly:!!c.elite&&c.weekly!==false,
-        sources:{chapter:!!(c.prediction&&c.ch),wild:!!(c.prediction&&c.wild),spot:!!(c.prediction&&c.spot),geodes:!!(c.prediction&&c.geodes)},changed:[...(c.changed||[])]};
+        sources:{chapter:!!(c.prediction&&c.ch),wild:!!(c.prediction&&c.wild),spot:!!(c.prediction&&c.spot),geodes:!!(c.prediction&&c.geodes)},
+        routes:!!c.prediction&&routesOk(c),matched:[...(c.matched||[])],changed:[...(c.changed||[])]};
     },
     refresh() { clientFor(bundlePath(),true); render(true); return true; },
     config() { return {...CFG,fold:{...CFG.fold}}; }
