@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.24.0
+// @version      1.25.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.24.0';
+  const VERSION = '1.25.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -26,7 +26,8 @@
     '/bundle/app.21515a1bca.js': 'v0.6.248',
     '/bundle/app.784c82c0ab.js': 'v0.6.249',
     '/bundle/app.c76e4027d8.js': 'v0.6.251',
-    '/bundle/app.4fd8e4e847.js': 'v0.6.252'
+    '/bundle/app.4fd8e4e847.js': 'v0.6.252',
+    '/bundle/app.c278bcb03f.js': 'v0.6.26'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -370,14 +371,16 @@
       spotConfig:updated?{...spotValues,inclusive:true}:pity?spotValues:SPOT_246};
   }
   const BUILD_252='/bundle/app.4fd8e4e847.js';
-  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',BUILD_252];
+  const BUILD_26='/bundle/app.c278bcb03f.js';
+  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',BUILD_252,BUILD_26];
   const RAID_CORE={
-    adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12'],
-    forms:['5b92aa8055b7fa1f77f2e820','34f4db9777639c23d304a0e9','ca472cb769e5c49b380fa20f'],
+    adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12','86ad0c89849caa676bbc7892'],
+    forms:['5b92aa8055b7fa1f77f2e820','34f4db9777639c23d304a0e9','ca472cb769e5c49b380fa20f','14853eb1334642019fbbf775'],
     rank:['9d1c3a6cdca9e9ac5b9a9dfa'],boss:['21c73a2dbbae39939d1f6d9c'],
     clock:['a3a6da9785d22944e7528733','dd437701a2c9022498688440']
   };
   const WEEKLY_RULES=[
+    {game:'94c35a53d288f65af62f400e',world:'0d716b0d7e451484a10c14ab',zones:'adcbcf1388a3cfc2effce97f',megaRaid:'31d5194eb789ccd6da34be6a'},
     {game:'93882602ea9f7b3422077c80',world:'40fc69a7802c99007743c2bb',zones:'41ef81796758b8f957d1889e',megaRaid:'6c1f4f15b113c6627c10dbad'},
     {game:'93882602ea9f7b3422077c80',world:'bf1e907a63f716e87af8f391',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'},
     {game:'d09c0e602426c6a4aadef346',world:'126be6224a49b7027ce2686d',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'},
@@ -386,7 +389,7 @@
   ];
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>{
     const modern=RAID_BUILDS.includes(path);
-    const learn252=path===BUILD_252;
+    const learn252=path===BUILD_252||path===BUILD_26;
     const config=learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
     return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
@@ -422,7 +425,7 @@
       default: return s;
     }
   }
-  // 已核对至 0.6.252。只对原始指纹不匹配的片段做第二次比对。
+  // 已核对至 0.6.26。只对原始指纹不匹配的片段做第二次比对。
   const ELITE_SHAPES={
     world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173','600a400f714439c4dff8d6b0'],
     game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e','48ff2f5dce0f280df493e2c3'],
@@ -549,7 +552,8 @@
         return eliteShape(key,s).replace(/,[\w$]+\.crew&&\([\w$]+\.crew=![01]\)/g,'')
           .replace(/(\.trainerFor\([^;]{1,140}?\.types),[\w$]+\)(?=,[\w$]+=[\w$]+\.team\?)/g,'$1)');
       case 'zones':
-        return eliteShape(key,s).replace(/([,{])text:"(?:[^"\\]|\\.)*"/g,'$1text:""');
+        // 推荐名单不参与战斗。保留首领、招式、血量、倍率和所有其他字段。
+        return eliteShape(key,s).replace(/,tips:\[\d+(?:,\d+)*\]/g,',tips:[]').replace(/([,{])text:"(?:[^"\\]|\\.)*"/g,'$1text:""');
       case 'rank':
         if(!gemPriceTable(s))return '';
         return s.replace(/,GEM_PRICE:\[[\d.e,]+\]/,',GEM_PRICE:[]')
@@ -573,13 +577,20 @@
     raids:['5ee1c94ceefccdb2366ae220','1e7aa49581d9453ec44378ab'],
     drops:['957f2b2df6f1e3d031438dc6','3f1fd60b134eb085d276cd6d'],
     megaRaid:['a79ad226602296987c542997','1a52c9a6c01846c19d0974ec'],
-    zones:['7d8e28b584b90628ee0c2459','e5fa2ba13a42965cb75813e2'],
+    zones:['7d8e28b584b90628ee0c2459','9b3cf742ee16d300f6826b46'],
     moves:['b57b9c1e72b4f7e917fea6b8','aca816b6d90d5717055a134f'],
     dex:['87bed544e65a8da5a870954a','b7e396b4b9cf796090302f94'],
     status:['6116d8826f65c690bf67b03c','ae72855f4c6bbf21c94906f8'],
     accuracy:['d781d104da8dba60fae51697','2cac7981e3e58a7a926ae666'],
     berry:['e9645a72af7e231c6dc83038','fd1fe3db694b24a4a050cf13'],
     tiers:['f6667583c8172e213116833a','08eb4659cc3da4a034f7d546']
+  };
+  const RULE_DIGESTS_26={
+    game:['94c35a53d288f65af62f400e','144a2ccc44564ae682af1260'],
+    forms:['14853eb1334642019fbbf775','df801f6b392c4b0ec6f07bb0'],
+    adventure:['86ad0c89849caa676bbc7892','d0d8f942dc0908af2b689d1f'],
+    zones:['adcbcf1388a3cfc2effce97f','9b3cf742ee16d300f6826b46'],
+    megaRaid:['31d5194eb789ccd6da34be6a','4b3308ade0f6145d4b0c87d7']
   };
   const RULE_DIGESTS_252={
     game:['37e3a2129b0a8dff47203a6c','a38abdb24cc91b5bc3192c54'],
@@ -589,8 +600,9 @@
     raids:[PITY_252.raids,'cd4757b05fc1d422ee7965d6'],
     gems:[PITY_252.gems,'78e808719d24f17584d4efd0']
   };
-  async function matchRule(key,raw,text,encoder){
-    const pairs=[RULE_DIGESTS[key],RULE_DIGESTS_252[key]].filter(Boolean);
+  async function matchRule(key,raw,text,encoder,modernZones){
+    const pairs=[RULE_DIGESTS[key],RULE_DIGESTS_252[key],RULE_DIGESTS_26[key]].filter(Boolean);
+    if(key==='zones'&&modernZones)pairs.reverse();
     if(!pairs.length||!raw||pairs.some(pair=>raw===pair[0]))return raw;
     const relevant=ruleText(key,text);
     if(!relevant)return raw;
@@ -614,7 +626,7 @@
         hashes[name]=text && (await checksum(encoder.encode(canonical(text)))).slice(0,24);
         if(hashes[name] && !CHECKSUMS[name].includes(hashes[name])) {
           try {
-            const known=await matchRule(name,hashes[name],text,encoder);
+            const known=await matchRule(name,hashes[name],text,encoder,parts.megaRaid?.includes('.megaNext'));
             if(known!==hashes[name]){matched.push(name);hashes[name]=known;}
           } catch { /* 无法确定边界时，仍按原始指纹校验 */ }
         }
@@ -622,8 +634,9 @@
       } catch { bad.add(name); }
     }
     const {modern,elite,weekly}=await verifyElite(parts,hashes,bad,encoder);
-    const learn252=hashes.game===RULE_DIGESTS_252.game[0];
-    const sameLearn=learn252===(hashes.forms===RULE_DIGESTS_252.forms[0]);
+    const updatedMoves=k=>[RULE_DIGESTS_252,RULE_DIGESTS_26].some(v=>hashes[k]===v[k][0]);
+    const learn252=updatedMoves('game');
+    const sameLearn=learn252===updatedMoves('forms');
     if(!sameLearn)bad.add('forms');
     const support=stoneSupport(parts,hashes,bad,spot?.values||SPOT_246,wild?.values,geode?.values);
     const route246=(modern||WEEKLY_RULES.some(w=>hashes.world===w.world)) &&
@@ -784,7 +797,7 @@
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
-  // 已按 0.6.252 核对章节、路段和图鉴条件。
+  // 已按 0.6.26 核对章节、路段和图鉴条件。
 
   const CHAPTERS = [
     {"ch":4,"key":"slowbronite","name":"呆壳兽进化石","where":"关都 · 粉红徽章 · 12-13号道路","when":"rain"},
@@ -2442,6 +2455,27 @@
     .ep .ep-card .ep-note:last-child{margin-bottom:0}
     .ep .rd-stone{background:#292944;border-left:3px solid #9b8fc4;padding:8px 10px;border-radius:5px;color:#e1daf7}
   `;
+  // 只读游戏缓存的正式日程。日期和周次都以巴黎日历核对，未发布时不推算首领。
+  const raidCalendar = new Intl.DateTimeFormat('en-CA',{
+    timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'
+  });
+  function publishedRaid(file,now) {
+    if(file?.v!==1)return null;
+    const date=Object.fromEntries(raidCalendar.formatToParts(now).map(x=>[x.type,x.value]));
+    const today=date.year+'-'+date.month+'-'+date.day;
+    if(file.day!==today)return null;
+    const ms=Date.parse(today+'T00:00:00Z');
+    const days=(2-new Date(ms).getUTCDay()+7)%7;
+    const week=new Date(ms+days*86400000).toISOString().slice(0,10);
+    const entry=days?file.megaNext:file.mega;
+    if(entry?.week!==week||!Number.isSafeInteger(entry.boss)||entry.boss<=0)return null;
+    return {week,id:entry.boss,upcoming:days!==0};
+  }
+  function cachedSchedule() {
+    try { return JSON.parse(window.localStorage.getItem('pokecatch.dayfile')); }
+    catch { return null; }
+  }
+
   function createPlanner(D) {
     'use strict';
     const api = {},
@@ -2470,7 +2504,10 @@
       if(opt.noWeekly)return {blocked:true,enabled:false,live:0,raids:[]};
       const openDay = paris.format(now) === 'Tue';
       const weekly = D.zones.filter((z) => z.mega);
-      const current = weekly.find((z) => z.id === s.adv.zone?.id) || weekly.find((z) => z.id === opt.weekBoss);
+      const event=opt.published;
+      const announced=weekly.find(z=>z.id===event?.id);
+      const next=!openDay&&event?.upcoming&&announced ? announced.id : 0;
+      const current = (!event?.upcoming && announced) || weekly.find((z) => z.id === s.adv.zone?.id) || weekly.find((z) => z.id === opt.weekBoss);
       const live = openDay && current ? current.id : 0;
       const enabled = kalos || !!s.megaRaid?.ignoreLock;
       const raids = weekly.map(({ id, base }) => {
@@ -2486,11 +2523,12 @@
           step,
           attempts,
           live: id === live,
+          upcoming: id === next,
           ready: enabled && owned.has(base),
           need: !owned.has(base),
         };
       });
-      return { enabled, live, openDay, raids };
+      return { enabled, live, next, date:next?event.week:'', openDay, raids };
     }
     function formOn(forms, now) {
       // UTC 周一零时的整周编号与游戏的形态轮换相同。
@@ -2571,7 +2609,7 @@
         .map((m) => [m.id, !!m.shiny, side(m.reg)]);
       const targets = [],
         raid = D.modern ? raidInfo(s, opt, now, owned, beat('kalos')) : null;
-      const requested = opt.scope === 'mega' && raid ? +opt.raidId || raid.live : 0;
+      const requested = opt.scope === 'mega' && raid ? +opt.raidId || raid.live || raid.next : 0;
       const team = (key, reg) => {
         const select = (ids) =>
           (ids || []).map((u) => byUid.get(u)).filter((i) => Number.isInteger(i) && mons[i].side === side(reg));
@@ -2621,12 +2659,13 @@
             continue;
           if (z.mega && raid) {
             const r = raid.raids.find((r) => r.id === z.id);
-            if (!r?.ready || !r.step || (!r.live && requested !== r.id)) continue;
+            if (!r?.ready || !r.step || (!r.live && requested !== r.id && !(opt.preview && r.upcoming))) continue;
             const mcap = r.step === 7;
             add('zone', z.id, z.reg, mcap ? 0 : r.step - 1, {
               foe: z.id,
               mega: true,
               live: r.live,
+              upcoming: r.upcoming,
               mcap,
               attempts: r.attempts,
               required: z.base,
@@ -4342,7 +4381,7 @@
       f.mega
         ? f.live
           ? '本周团战'
-          : f.live === false
+          : f.upcoming ? '下周预告' : f.live === false
             ? '轮换预演'
             : '周轮换'
         : f.id === 386
@@ -5390,7 +5429,9 @@
       }
       if(c.weekly===false&&settings.scope==='mega')settings.scope='all';
       const options = quick ? { scope:'all', mode:'free', quality:'normal', road:false } : settings;
-      const data = engine.read(s, { ...options, noWeekly:c.weekly===false, weekBoss: db.modern ? visibleRaid() : 0 }),
+      const now=Date.now();
+      const published=db.modern&&c.weekly!==false?publishedRaid(cachedSchedule(),now):null;
+      const data = engine.read(s, { ...options, now, published, preview:quick, noWeekly:c.weekly===false, weekBoss: db.modern ? visibleRaid() : 0 }),
         owner = fingerprint(seedOf(s));
       if (quick) {
         const last = who === owner ? opponent : '';
@@ -5403,7 +5444,7 @@
       // 单关试算只关心实际参战状态，背包和未升级的经验变化不使结果过期。
       const relevant = quick ? [
         data.focusKey, data.targets.find(f=>f.key===data.focusKey), data.targets.map(f=>f.key),
-        data.unlocked, data.auto, data.bonus,
+        data.unlocked, data.auto, data.bonus, data.raid?.next, data.raid?.date,
         data.mons.map(({xp,...unit})=>unit)
       ] : data;
       const key = fingerprint([VERSION, b, owner, quick, options, relevant]);
@@ -5507,17 +5548,18 @@
       if (!group || !view.unlocked) return '';
       if(group.blocked)return note('本周首领规则有变，暂停周团战进度识别。其他精英可照常试算。','warm');
       const focused = settings.scope === 'mega';
-      const r = group.raids.find((t) => t.id === ((focused && settings.raidId) || group.live));
+      const r = group.raids.find((t) => t.id === ((focused && settings.raidId) || group.live || group.next));
+      const announced=group.live?'本周 · '+pokemon(group.live):group.next?group.date.slice(5)+' 预告 · '+pokemon(group.next):'';
       const stage = (t) =>
         t.step === 7 ? '普通捕获' : t.step === 6 ? '异色捕获' : t.step ? '精英 ' + grade(t.step) : '已完成';
       const when = group.openDay ? '打开游戏活动页识别本周首领，也可手选预演。' : '巴黎时间周二开放，可提前预演。';
       if (!focused) {
         if (!group.enabled) return '';
-        const title = r ? '本周 · ' + pokemon(r.id) + ' · ' + stage(r) : '传说超级团战 · 选首领预演';
+        const title = r ? announced + ' · ' + (r.need?'需持有'+pokemon(r.base):stage(r)) : '传说超级团战 · 选首领预演';
         return button('mega-scope', title, 'ep-light');
       }
       const list = field('raidId', '团战首领', [
-        [0, group.live ? '本周 · ' + pokemon(group.live) : '自动识别本周首领'],
+        [0, announced || '自动识别首领'],
         ...group.raids.map((t) => [t.id, pokemon(t.id) + ' · ' + stage(t)]),
       ]);
       const message = !group.enabled
@@ -5528,7 +5570,7 @@
             ? '需持有 ' + pokemon(r.base) + '。'
             : !r.step
               ? '已完成普通和异色捕获。'
-              : (r.live ? '本周开放' : '轮换预演') +
+              : (r.live ? '本周开放' : r.upcoming ? '下周预告' : '轮换预演') +
                 ' · ' +
                 stage(r) +
                 ([6, 7].includes(r.step) ? ' · 已投 ' + r.attempts + ' 球' : '');
@@ -5559,7 +5601,10 @@
     }
     function quickPanel() {
       const target = view.targets.find(f=>f.key===opponent);
-      const weekly = view.raid?.blocked ? note('周团战进度识别暂停，其他精英可照常试算。','warm') : '';
+      const next=view.raid?.raids.find(r=>r.upcoming);
+      const weekly = view.raid?.blocked ? note('周团战进度识别暂停，其他精英可照常试算。','warm') :
+        next&&view.raid.enabled ? note(view.raid.date.slice(5)+' 预告 · '+pokemon(next.id)+
+          (next.need?' · 需持有'+pokemon(next.base):!next.step?' · 已完成':target?.upcoming?' · 提前试算':' · 可在上方选择对手')) : '';
       if (!target) {
         return '<div class="ep-quick">'+weekly+
           note(!view.unlocked ? '获得神奥森林徽章后才能挑战精英。' :
@@ -5568,7 +5613,7 @@
       }
       const groups = new Map();
       for (const f of view.targets) {
-        const group = f.live?'本周团战':f.tag==='league'?'联盟':f.chroma?'异色首领':engine.label[f.reg]||'精英';
+        const group = f.live?'本周团战':f.upcoming?'下周预告':f.tag==='league'?'联盟':f.chroma?'异色首领':engine.label[f.reg]||'精英';
         if (!groups.has(group)) groups.set(group,[]);
         groups.get(group).push(f);
       }
