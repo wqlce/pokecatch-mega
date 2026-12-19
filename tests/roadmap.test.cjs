@@ -31,6 +31,52 @@ function sample(ids) {
   };
 }
 
+test('单关独立复算少人和满编，等胜率可省行动，不能为省行动牺牲胜率',async()=>{
+  const s=sample([103,589,464,609,64602,72481,145,250]);
+  for(const m of s.mons)Object.assign(m,{level:100,rank:5});
+  for(let i=1;i<=721;i++)s.dex[i]={caught:1,shiny:1};
+  const p=sim.read(s,{night:false});
+  const saved=JSON.stringify(p);
+  const result=await sim.plan({...p,targets:p.targets.filter(f=>[145,250].includes(f.id))},
+    {mode:'free',quality:'normal',single:true});
+  assert.equal(result.rows.length,2);
+  for(const {f,before,alternate,current} of result.rows){
+    assert.equal(before.n,288);
+    assert.equal(before.n,alternate.n);
+    assert(before.win>=current.win);
+    for(const x of [before,alternate]){
+      assert(sim.valid(f,x.team));
+      const replay=sim.sim(p,f,x.team,x.n,750000);
+      assert.equal(replay.actions,x.actions);
+      assert.equal(replay.win,x.win);
+    }
+    if(f.id===145){
+      assert(before.team.length<6);
+      assert.equal(alternate.team.length,6);
+      assert.equal(before.win,alternate.win);
+      assert(before.actions<=alternate.actions*0.95);
+    }else{
+      assert.equal(before.team.length,6);
+      assert(alternate.team.length<6);
+      assert(before.win>alternate.win);
+      assert(before.actions>alternate.actions);
+    }
+  }
+  assert.equal(JSON.stringify(p),saved);
+});
+
+test('可用成员不足六只时不复制宝可梦，也不会生成虚构满编对照',async()=>{
+  const s=sample([145]);
+  s.dex[145]={caught:1};
+  const p=sim.read(s,{night:false});
+  const result=await sim.plan({...p,targets:p.targets.filter(f=>f.id===145)},
+    {mode:'free',quality:'fast',single:true});
+  const row=result.rows[0];
+  assert.equal(row.before.team.length,1);
+  assert.equal(row.alternate,undefined);
+  assert(row.before.actions>0);
+});
+
 test('基准只算 74 项，轮换形态不重复计权，所有参考队伍合法', () => {
   assert.equal(new Set(guide.list.map(x => x.id)).size, Object.keys(db.mons).length);
   assert.equal(guide.list.length, 908);

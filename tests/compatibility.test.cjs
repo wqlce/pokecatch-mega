@@ -24,6 +24,17 @@ test('仅忽略绑定到无关导出的方法，嵌套语句、字符串及注�
   assert.throws(()=>api.canonical('{/* unfinished',true));
 });
 
+test('精英通关时间的对象简写等价，层数、记录值和战斗改动仍可识别',()=>{
+  const sample='function a(k,at){return {t:k,at,ats:{...p?.ats,[k]:at},team:q}}function b(){return 42}w.Adventure={step:b}}(),a';
+  const norm=s=>normalized('adventure',s);
+  const expected=norm(sample.replace(',at,',',at:at,'));
+  assert(expected.includes('at:'));
+  assert.equal(norm(sample),expected);
+  for(const s of [sample.replace('t:k','t:2'),sample.replace('[k]:at','[k]:0'),sample.replace('42','43'),sample.replace(',at,',',time,')]){
+    assert.notEqual(norm(s),expected);
+  }
+});
+
 test('天气预报的展示可变，昼夜判定和当前天气仍需完全一致',()=>{
   const clock='.DAYTIME=function(){return{from:8}}(),a.WEATHER=function(){function a(){return 1}function b(){return 24}return{current:a,hours:b}}(),a';
   const plain=normalized('clock',clock);

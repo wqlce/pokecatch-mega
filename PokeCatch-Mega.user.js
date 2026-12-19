@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.26.0
+// @version      1.27.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.26.0';
+  const VERSION = '1.27.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -28,7 +28,8 @@
     '/bundle/app.c76e4027d8.js': 'v0.6.251',
     '/bundle/app.4fd8e4e847.js': 'v0.6.252',
     '/bundle/app.c278bcb03f.js': 'v0.6.26',
-    '/bundle/app.2c1dc664ea.js': 'v0.6.27'
+    '/bundle/app.2c1dc664ea.js': 'v0.6.27',
+    '/bundle/app.1c6ca6eb54.js': 'v0.6.281'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -374,7 +375,9 @@
   const BUILD_252='/bundle/app.4fd8e4e847.js';
   const BUILD_26='/bundle/app.c278bcb03f.js';
   const BUILD_27='/bundle/app.2c1dc664ea.js';
-  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',BUILD_252,BUILD_26,BUILD_27];
+  const BUILD_281='/bundle/app.1c6ca6eb54.js';
+  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281];
+  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
   const RAID_CORE={
     adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12','86ad0c89849caa676bbc7892'],
     forms:['5b92aa8055b7fa1f77f2e820','34f4db9777639c23d304a0e9','ca472cb769e5c49b380fa20f','14853eb1334642019fbbf775'],
@@ -391,7 +394,7 @@
   ];
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>{
     const modern=RAID_BUILDS.includes(path);
-    const learn252=path===BUILD_252||path===BUILD_26||path===BUILD_27;
+    const learn252=UPDATED_MOVES_BUILDS.includes(path);
     const config=learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
     return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
@@ -427,7 +430,7 @@
       default: return s;
     }
   }
-  // 已核对至 0.6.27。只对原始指纹不匹配的片段做第二次比对。
+  // 已核对至 0.6.281。只对原始指纹不匹配的片段做第二次比对。
   const ELITE_SHAPES={
     world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173','600a400f714439c4dff8d6b0'],
     game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e','48ff2f5dce0f280df493e2c3'],
@@ -552,6 +555,8 @@
         return s.replace('.Game={get S()', ';.Game={get S()');
       case 'adventure':
         return eliteShape(key,s).replace(/,[\w$]+\.crew&&\([\w$]+\.crew=![01]\)/g,'')
+          // 仅展开精英通关记录的 at 简写，保留层数、时间绑定和队伍。
+          .replace(/(\{t:([\w$]+),)at(?=,ats:\{\.\.\.[\w$]+\?\.ats,\[\2\]:at\},team:)/g,'$1at:at')
           .replace(/(\.trainerFor\([^;]{1,140}?\.types),[\w$]+\)(?=,[\w$]+=[\w$]+\.team\?)/g,'$1)');
       case 'zones':
         // 推荐名单不参与战斗。保留首领、招式、血量、倍率和所有其他字段。
@@ -598,6 +603,10 @@
     // 压缩器在本版让 .Game 导出表复用了不同的早期短变量名，导出绑定与函数体不变。
     game:['94c35a53d288f65af62f400e','a0b30966ec20f1925db0eea0']
   };
+  const RULE_DIGESTS_281={
+    // 离线联盟循环改为从当前对手重试。只认可核对过的完整模块，保留战斗与掉落校验。
+    adventure:[RULE_DIGESTS_26.adventure[0],'a9f35471345cda2f1955ed27']
+  };
   const RULE_DIGESTS_252={
     game:['37e3a2129b0a8dff47203a6c','a38abdb24cc91b5bc3192c54'],
     forms:['ca472cb769e5c49b380fa20f','338d39a4d9745075429e756e'],
@@ -607,7 +616,7 @@
     gems:[PITY_252.gems,'78e808719d24f17584d4efd0']
   };
   async function matchRule(key,raw,text,encoder,modernZones){
-    const pairs=[RULE_DIGESTS[key],RULE_DIGESTS_252[key],RULE_DIGESTS_26[key],RULE_DIGESTS_27[key]].filter(Boolean);
+    const pairs=[RULE_DIGESTS[key],RULE_DIGESTS_252[key],RULE_DIGESTS_26[key],RULE_DIGESTS_27[key],RULE_DIGESTS_281[key]].filter(Boolean);
     if(key==='zones'&&modernZones)pairs.reverse();
     if(!pairs.length||!raw||pairs.some(pair=>raw===pair[0]))return raw;
     const relevant=ruleText(key,text);
@@ -803,7 +812,7 @@
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
-  // 已按 0.6.27 核对章节、路段和图鉴条件。
+  // 已按 0.6.281 核对章节、路段和图鉴条件。
 
   const CHAPTERS = [
     {"ch":4,"key":"slowbronite","name":"呆壳兽进化石","where":"关都 · 粉红徽章 · 12-13号道路","when":"rain"},
@@ -3056,10 +3065,11 @@
         }
         return strike(a, d, fin || options.best, mul, rand, false);
       }
-      function respond(a, all, mul, rand) {
+      function respond(a, all, mul, rand, stats) {
         if (a.s === 3 || a.s === 4 || (a.s === 5 && rand() < 0.2)) return;
         const alive = all.filter((b) => b.h > 0);
         if (!alive.length) return;
+        stats.actions++;
         if (++a.rage < 8) {
           const d = alive[Math.floor(rand() * alive.length)];
           strike(a, d, current(a, d).counter, mul * 0.3, rand, true);
@@ -3091,7 +3101,7 @@
         }
       }
       const speed = (x) => x.b.values[5] * (x.s === 5 ? 0.25 : 1);
-      function battle(squad, st, rand) {
+      function battle(squad, st, rand, stats) {
         const mine = squad.map(blankUnit),
           enemies = st.foes.map(blankUnit);
         let turns = 0,
@@ -3132,6 +3142,7 @@
           if (!a || a.h <= 0) continue;
           const targets = a.b.enemy ? active.filter((x) => x.h > 0) : foe;
           if (!targets.length) continue;
+          stats.actions++;
           let damage = 0;
           if (!skip(a, rand)) {
             let d = targets[0];
@@ -3154,13 +3165,14 @@
             if (d.h <= 0 && !a.b.enemy && enemies.every((v) => v.h <= 0)) return 1;
           }
           if (a.h > 0 && after(a)) stall = 0;
-          if (zone && !a.b.enemy && damage > 0 && foe[0].h > 0) respond(foe[0], mine, st.mul, rand);
+          if (zone && !a.b.enemy && damage > 0 && foe[0].h > 0) respond(foe[0], mine, st.mul, rand, stats);
         }
       }
       const baseSeed = hash(f.key);
       function simulate(team, n = 64, seed = 0) {
-        if (!valid(f, team)) return { n: 0, win: 0, progress: 0, falls: [] };
+        if (!valid(f, team)) return { n: 0, win: 0, progress: 0, falls: [], actions: 0 };
         const squad = team.map(ally);
+        const stats = { actions: 0 };
         let won = 0,
           total = 0;
         const falls = stages.map(() => 0);
@@ -3168,7 +3180,7 @@
           const r = dice(baseSeed ^ Math.imul(k + 1 + seed, 0x9e3779b1));
           let points = 0;
           for (let j = 0; j < stages.length; j++) {
-            const rate = battle(squad, stages[j], r);
+            const rate = battle(squad, stages[j], r, stats);
             points += rate;
             if (rate < 1) {
               falls[j]++;
@@ -3178,7 +3190,7 @@
           if (points === stages.length) won++;
           total += points;
         }
-        return { win: won / n, n, progress: total / (n * stages.length), falls };
+        return { win: won / n, n, progress: total / (n * stages.length), falls, actions: stats.actions / n };
       }
       return { simulate, stages, pair, ally, compare, previewDuel };
     }
@@ -3426,6 +3438,18 @@
       return [value + last * 1.8, last + value * 0.08, value, Math.max(...scores) + value * 0.12, scores];
     }
     const bestFirst = (a, b) => b.win - a.win || b.progress - a.progress;
+    // 不以更快落败换取更少的行动。接近的胜率下，只有明显节省行动才建议留空。
+    function compareSizes(results, current) {
+      const sorted = results.filter(x => x.n).sort((a,b) =>
+        b.win - a.win || (a.win ? a.actions - b.actions : bestFirst(a,b)));
+      const full = sorted.find(x => x.team.length === 6);
+      const short = sorted.find(x => x.team.length < 6);
+      if (!full || !short) return { best: sorted[0] };
+      const margin = 1.96 * Math.sqrt(full.win*(1-full.win)/full.n + short.win*(1-short.win)/short.n);
+      const prefer = short.win > 0 && short.win >= full.win &&
+        (current?.win > full.win || short.win - full.win > margin || short.actions <= full.actions * 0.95);
+      return prefer ? { best: short, other: full } : { best: full, other: short };
+    }
 
     function search(p, f, opt, ar = makeArena(p, f)) {
       const q = precision(opt),
@@ -3512,8 +3536,39 @@
         .sort(bestFirst)
         .slice(0, q.refine)
         .map(({ team }) => ({ team, ...ar.simulate(team, q.full) }));
-      const best = [current, ...finals].sort(bestFirst)[0];
-      return { ...best, current };
+      // 先独立选满编，避免少人队在初筛时挤掉原有的六人方案。
+      const fullProbe = runs.find(x => x.team.length === 6);
+      if (fullProbe && !finals.some(x => x.team.length === 6))
+        finals.push(record(ar, fullProbe.team, q.full));
+      const ranked = [current, ...finals].filter(x=>x.n).sort(bestFirst);
+      const anchor = ranked.find(x=>x.team.length===6) || ranked[0];
+      if (!anchor) return { ...current, current };
+      const short = [], tried = new Set();
+      function probe(team) {
+        if (!team.length || team.length >= 6) return;
+        const id = team.map(m=>m.u).join(',');
+        if (tried.has(id)) return;
+        tried.add(id);
+        short.push(record(ar, team, q.probe));
+      }
+      const base = anchor.team;
+      // 单关枚举基准队的全部非空子集，并考虑其他排序中的高输出成员。
+      // 批量规划减少组合数，保留逐个撤下和不同人数的候选。
+      if (opt.single) {
+        for (let mask=1; mask<(1<<base.length)-1; mask++)
+          probe(base.filter((_,i)=>mask & (1<<i)));
+      } else {
+        for (let i=0;i<base.length;i++) probe(base.filter((_,j)=>j!==i));
+      }
+      for (const order of (opt.single ? orders : orders.slice(0,1))) {
+        const team = take(order);
+        for (let size=1;size<=Math.min(5,team.length);size++) probe(team.slice(0,size));
+      }
+      const bySpeed = (a,b) => b.win-a.win || (a.win ? a.actions-b.actions : bestFirst(a,b));
+      const picks = short.sort(bySpeed).slice(0,opt.single ? q.refine : 1);
+      const choices = [...ranked, ...picks.map(x=>record(ar,x.team,q.full))];
+      const {best,other} = compareSizes(choices,current);
+      return { ...best, current, alternate: other?.team };
     }
     api.best = search;
     // First search within the actual box. A candidate only gets credit over a team
@@ -3533,7 +3588,7 @@
         const i = old.findIndex((m) => !compatible(m, to));
         const group = fixed.slice();
         group.splice(i < 0 ? group.length : i, 0, to);
-        return [assemble(group)];
+        return group.length < 6 ? [group, assemble(group.slice())] : [group];
       }
       const drops = old.map((m, i) => ({ m, i, v: scores.get(m)[0] })).sort((a, b) => a.v - b.v);
       return drops.slice(0, f.tag === 'league' ? 3 : 2).map((d) => old.map((x, i) => (i === d.i ? to : x)));
@@ -3849,8 +3904,8 @@
       for (const f of tasks) {
         await tell('box', rows.length, tasks.length, 0, f);
         const best = search(p, f, opt);
-        const { current, ...before } = best;
-        rows.push({ f, current, initial: before, before, after: before });
+        const { current, alternate, ...before } = best;
+        rows.push({ f, current, alternate, initial: before, before, after: before });
       }
       const visited = new Set();
       for (let k = 0; k < limit; k++) {
@@ -3943,12 +3998,15 @@
         };
         const original = measure(r.current.team, base);
         const groups = [r.current.team, r.initial.team, r.before.team, ...history.map((stage) => stage[i].team)];
+        if (r.alternate) groups.push(r.alternate);
+        let alternate;
         for (const [j, p] of stages.entries()) {
           const lineups = groups.map((g) => g.map((m) => p.mons[m.u])).filter((g) => valid(r.f, g));
-          const v = lineups.length ? lineups.map((team) => measure(team, p)).sort(bestFirst)[0] : measure([], p);
-          trials[j].push(v);
+          const {best,other} = compareSizes(lineups.map(team=>measure(team,p)),j===0 ? original : null);
+          if (j===0 && opt.single) alternate=other;
+          trials[j].push(best || measure([], p));
         }
-        checked.push({ f: r.f, current: original, before: trials[0][i], after: trials[0][i] });
+        checked.push({ f: r.f, current: original, before: trials[0][i], after: trials[0][i], alternate });
       }
       const verified = [];
       let top = 0,
@@ -5633,7 +5691,7 @@
         const team=target.team.map(i=>view.mons[i]).filter(Boolean);
         content=button('start','开始试算','ep-primary')+
           (team.length?'<div><b>当前队伍</b>'+quickTeam(team)+'</div>':'')+
-          note('用现有宝可梦配队，不升级、不消耗道具。');
+          note('比较 1～6 只的队伍，不升级、不消耗道具。');
       } else {
         const {current,before:best}=row;
         const same = best.team.map(m=>m.u).join()===current.team.map(m=>m.u).join();
@@ -5645,11 +5703,20 @@
           const capture=target.mcap||target.chroma===2;
           const hint=best.win===0?'这次没打赢，可以去「培养规划」看先练谁。':
             capture?'这里显示战斗胜率，获胜后另算捕获概率。':target.tag==='league'?'胜率按打完整个联盟计算。':'';
+          const alt=row.alternate;
+          const size=q=>q.team.length===6?'满编':q.team.length+' 只';
+          const compare=alt?'<details class="ep-box" data-size-compare><summary>'+
+            size(alt)+'方案 · 胜率 '+pct(alt.win)+'</summary><div class="ep-details">'+
+            pair(size(best)+' · 推荐',best.actions.toFixed(1)+' 次行动 / 场')+
+            pair(size(alt)+' · 对照',alt.actions.toFixed(1)+' 次行动 / 场')+
+            '<small>按双方行动机会和反击估算，含败局。群攻计一次，实际用时会受动画影响。</small>'+
+            quickTeam(alt.team)+'</div></details>':'';
           content+='<div class="ep-card hero" data-fight="'+text(target.key)+'"><div class="ep-stats">'+
             '<div>原队胜率<b>'+(current.n?pct(current.win):'—')+'</b></div>'+
             '<div>推荐胜率<b class="ok">'+pct(best.win)+'</b></div></div></div>'+
-            '<div>'+pair('<b>'+heading+'</b>','<small>模拟 '+best.n+' 次</small>')+quickTeam(best.team)+'</div>'+
-            (hint?note(hint):'');
+            '<div data-recommended>'+pair('<b>'+heading+' · '+size(best)+'</b>','<small>模拟 '+best.n+' 次</small>')+quickTeam(best.team)+'</div>'+
+            (best.team.length<6 && alt && best.win>0 ? note('留空 '+(6-best.team.length)+' 个位置，按上方顺序出场。'):'')+
+            compare+(hint?note(hint):'');
         }
         content+=button('start','重新试算','ep-quiet');
       }
@@ -5776,7 +5843,7 @@
         data = quick ? {...view, targets:view.targets.filter(f=>f.key===opponent)} : view,
         id = sig,
         user = who,
-        opts = quick ? {mode:'free',quality:'normal',road:false} : { ...settings };
+        opts = quick ? {mode:'free',quality:'normal',road:false,single:true} : { ...settings };
       report = null;
       paint();
       const fail = (err) => {
@@ -6100,7 +6167,7 @@
       if (!q.team.length) return note(title + ' · 还没设置可用队伍');
       return (
         '<div class="ep-lineup">' +
-        pair('<b>' + title + '</b>', pct(q.win)) +
+        pair('<b>' + title + (q.team.length<6?' · '+q.team.length+' 只':'') + '</b>', pct(q.win)) +
         '<div class="ep-grid">' +
         q.team
           .map(

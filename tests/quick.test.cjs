@@ -15,7 +15,7 @@ function open(scope,dayfile) {
     GM_getValue:k=>k==='pcgElitePrefs1'?JSON.stringify({scope,mode:'long',shiny:'prefer'}):'',
     GM_setValue:k=>writes.push(k),
     window:{location:new URL('https://pokecatch-online.app/'),localStorage:{getItem:k=>JSON.stringify(k==='pokecatch.dayfile'?dayfile:save)}},
-    document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[{src:dayfile?'/bundle/app.2c1dc664ea.js':'/bundle/app.784c82c0ab.js'}]}};
+    document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[{src:dayfile?'/bundle/app.1c6ca6eb54.js':'/bundle/app.784c82c0ab.js'}]}};
   if(dayfile)context.Date=class extends Date {static now(){return Date.parse('2026-12-18T04:00:00Z')}};
   const controller=vm.runInNewContext(source.slice(0,stop)+
     "sr={querySelector:()=>root};bodyEl={};VIEW.page='elite';CFG.hud=true;Elite.sync();return Elite;})();",context);
@@ -67,6 +67,8 @@ test('旧版团战筛选不影响默认精英入口，支持单关试算和切�
   for(let i=0;i<100 && app.html().includes('data-stage');i++)await new Promise(r=>setTimeout(r,20));
   assert.match(app.html(),/原队胜率/);
   assert.match(app.html(),/推荐胜率/);
+  assert.match(app.html(),/data-size-compare/);
+  assert.match(app.html(),/次行动 \/ 场/);
   assert.match(app.html(),/data-fight="zone:144\/1"/);
   assert.equal((app.html().match(/data-fight=/g)||[]).length,1);
   assert.deepEqual(app.writes,[]);
