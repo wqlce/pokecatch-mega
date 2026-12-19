@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.25.0
+// @version      1.26.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.25.0';
+  const VERSION = '1.26.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -27,7 +27,8 @@
     '/bundle/app.784c82c0ab.js': 'v0.6.249',
     '/bundle/app.c76e4027d8.js': 'v0.6.251',
     '/bundle/app.4fd8e4e847.js': 'v0.6.252',
-    '/bundle/app.c278bcb03f.js': 'v0.6.26'
+    '/bundle/app.c278bcb03f.js': 'v0.6.26',
+    '/bundle/app.2c1dc664ea.js': 'v0.6.27'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -372,7 +373,8 @@
   }
   const BUILD_252='/bundle/app.4fd8e4e847.js';
   const BUILD_26='/bundle/app.c278bcb03f.js';
-  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',BUILD_252,BUILD_26];
+  const BUILD_27='/bundle/app.2c1dc664ea.js';
+  const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',BUILD_252,BUILD_26,BUILD_27];
   const RAID_CORE={
     adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12','86ad0c89849caa676bbc7892'],
     forms:['5b92aa8055b7fa1f77f2e820','34f4db9777639c23d304a0e9','ca472cb769e5c49b380fa20f','14853eb1334642019fbbf775'],
@@ -389,7 +391,7 @@
   ];
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>{
     const modern=RAID_BUILDS.includes(path);
-    const learn252=path===BUILD_252||path===BUILD_26;
+    const learn252=path===BUILD_252||path===BUILD_26||path===BUILD_27;
     const config=learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
     return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
@@ -425,7 +427,7 @@
       default: return s;
     }
   }
-  // 已核对至 0.6.26。只对原始指纹不匹配的片段做第二次比对。
+  // 已核对至 0.6.27。只对原始指纹不匹配的片段做第二次比对。
   const ELITE_SHAPES={
     world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173','600a400f714439c4dff8d6b0'],
     game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e','48ff2f5dce0f280df493e2c3'],
@@ -532,7 +534,7 @@
         if(i<0||i>50000||!s.startsWith('.STORY={TRAINER_CLASSES:'))return '';
         // 训练家名字、普通对手库、城镇交易、徽章图片在地区表之前。保留地区、章节、路段、室内判定和性格。
         return s.slice(i).replace(media,'$1:""').replace(/,crew:![01]/g,'')
-          .replace(/,(?:color|sprite):"[^"\\]*"/g,'').replace('.SCENES=',';.SCENES=');
+          .replace(/,(?:color|sprite|home):"[^"\\]*"/g,'').replace('.SCENES=',';.SCENES=');
       }
       case 'clock':
         return s.replace(/,forecast:[\w$]+,(?:changes:[\w$]+,)?hours:[\w$]+,info:/,',info:')
@@ -569,7 +571,7 @@
     weather:['bc22545322d210423e533662','1ea4a4f59fa2726079439317'],
     game:['3d0d81f261d290fae61529d7','2ec4dd0d49d51aa52e1c5ad6'],
     adventure:['bb468b0159642d66d3db5fc4','5b86639d19d23527bb04361f'],
-    world:['78cd1e01468bbf35cb4f6e39','74ab4fb6db5890fb6a873e7e'],
+    world:['78cd1e01468bbf35cb4f6e39','8d5a0c840babf38431497ddb'],
     gems:['ab2a9084ac73e5a54edae3f0','08013bed1505bf02b4b0f200'],
     rank:['9d1c3a6cdca9e9ac5b9a9dfa','aedd49314fbf0424ce7f075e'],
     forms:['34f4db9777639c23d304a0e9','a048245ffe5ee49461292077'],
@@ -592,6 +594,10 @@
     zones:['adcbcf1388a3cfc2effce97f','9b3cf742ee16d300f6826b46'],
     megaRaid:['31d5194eb789ccd6da34be6a','4b3308ade0f6145d4b0c87d7']
   };
+  const RULE_DIGESTS_27={
+    // 压缩器在本版让 .Game 导出表复用了不同的早期短变量名，导出绑定与函数体不变。
+    game:['94c35a53d288f65af62f400e','a0b30966ec20f1925db0eea0']
+  };
   const RULE_DIGESTS_252={
     game:['37e3a2129b0a8dff47203a6c','a38abdb24cc91b5bc3192c54'],
     forms:['ca472cb769e5c49b380fa20f','338d39a4d9745075429e756e'],
@@ -601,7 +607,7 @@
     gems:[PITY_252.gems,'78e808719d24f17584d4efd0']
   };
   async function matchRule(key,raw,text,encoder,modernZones){
-    const pairs=[RULE_DIGESTS[key],RULE_DIGESTS_252[key],RULE_DIGESTS_26[key]].filter(Boolean);
+    const pairs=[RULE_DIGESTS[key],RULE_DIGESTS_252[key],RULE_DIGESTS_26[key],RULE_DIGESTS_27[key]].filter(Boolean);
     if(key==='zones'&&modernZones)pairs.reverse();
     if(!pairs.length||!raw||pairs.some(pair=>raw===pair[0]))return raw;
     const relevant=ruleText(key,text);
@@ -797,7 +803,7 @@
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
-  // 已按 0.6.26 核对章节、路段和图鉴条件。
+  // 已按 0.6.27 核对章节、路段和图鉴条件。
 
   const CHAPTERS = [
     {"ch":4,"key":"slowbronite","name":"呆壳兽进化石","where":"关都 · 粉红徽章 · 12-13号道路","when":"rain"},

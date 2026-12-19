@@ -15,7 +15,7 @@ function open(scope,dayfile) {
     GM_getValue:k=>k==='pcgElitePrefs1'?JSON.stringify({scope,mode:'long',shiny:'prefer'}):'',
     GM_setValue:k=>writes.push(k),
     window:{location:new URL('https://pokecatch-online.app/'),localStorage:{getItem:k=>JSON.stringify(k==='pokecatch.dayfile'?dayfile:save)}},
-    document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[{src:dayfile?'/bundle/app.c278bcb03f.js':'/bundle/app.784c82c0ab.js'}]}};
+    document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[{src:dayfile?'/bundle/app.2c1dc664ea.js':'/bundle/app.784c82c0ab.js'}]}};
   if(dayfile)context.Date=class extends Date {static now(){return Date.parse('2026-12-18T04:00:00Z')}};
   const controller=vm.runInNewContext(source.slice(0,stop)+
     "sr={querySelector:()=>root};bodyEl={};VIEW.page='elite';CFG.hud=true;Elite.sync();return Elite;})();",context);

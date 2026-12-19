@@ -38,6 +38,7 @@ test('训练家和场景图片可变，地区、道路、室内标志和遇敌�
   const plain=normalized('world',story);
   assert(plain.includes('route'));
   assert.equal(plain,normalized('world',story.replace('"A"','"B"').replace('a.png','b.webp')));
+  assert.equal(plain,normalized('world',story.replace('wild:3','wild:3,color:"#d8709a",home:"#3b6fe0"')));
   for(const [old,v]of [['route','other'],['wild:3','wild:5'],['!0','!1'],['[1]','[2]']]){
     assert.notEqual(plain,normalized('world',story.replace(old,v)));
   }
