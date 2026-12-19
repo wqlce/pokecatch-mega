@@ -4,13 +4,15 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'..','PokeCatch-Mega.user.js'),'utf8');
 const stop=source.lastIndexOf('  try { loadCfg()');
-function open(scope,dayfile) {
+function open(scope,dayfile,runBoard=false) {
   const mons=[103,589,464,609,64602,72481,144,145].map((id,i)=>({uid:'m'+i,id,level:100,rank:5,reg:'kanto'}));
   const save={trainer:{id:'fixture',since:123},mons,team:mons.slice(0,6).map(m=>m.uid),items:{},
     adv:{unlocked:101,badges:['Forêt','Maître Kalos'],zone:{id:145}},
     dex:{144:{caught:1},145:{caught:1}},elite:{},mega:{g:{},s:{}},under:{gems:{}}};
   const handlers={},writes=[];
-  const root={scrollTop:0,querySelector:()=>null,addEventListener:(k,v)=>{handlers[k]=v}};
+  const status={innerHTML:''};
+  const root={scrollTop:0,querySelector:s=>runBoard&&s==='[data-board-status]'?status:null,
+    addEventListener:(k,v)=>{handlers[k]=v}};
   const context={URL,setTimeout,clearTimeout,performance,root,
     GM_getValue:k=>k==='pcgElitePrefs1'?JSON.stringify({scope,mode:'long',shiny:'prefer'}):'',
     GM_setValue:k=>writes.push(k),
@@ -22,7 +24,7 @@ function open(scope,dayfile) {
   const click=k=>handlers.click({target:{closest:()=>({dataset:{ep:k}})}});
   const select=value=>handlers.change({target:{hasAttribute:k=>k==='data-opponent',value,dataset:{}}});
   const size=n=>handlers.change({target:{hasAttribute:()=>false,dataset:{road:'count'},value:String(n)}});
-  return {html:()=>root.innerHTML,click,select,size,save,writes,refresh:()=>controller.sync(true)};
+  return {html:()=>root.innerHTML,status,click,select,size,save,writes,refresh:()=>controller.sync(true)};
 }
 const goals=app=>Array.from(app.html().matchAll(/data-goal="(\d+)"/g),m=>Number(m[1]));
 const orders=app=>Array.from(app.html().matchAll(/class="ep-order">(\d+)</g),m=>Number(m[1]));
@@ -146,9 +148,52 @@ test('旧版团战筛选不影响默认精英入口，支持单关试算和切�
   assert.match(app.html(),/开始试算/);
   assert.doesNotMatch(app.html(),/data-stage/);
 });
-test('无匹配目标时移除无效按钮，仍可从培养规划回到单关',()=>{
+test('未通关按全部对局展开，忽略原资源规划筛选，已过关卡立即消失',()=>{
+  const app=open('chroma',{});
+  app.save.elite={144:{r:{t:3}},145:{r:{t:5},cx:{caught:123}}};
+  app.save.eliteLeague={kanto:{t:5}};
+  app.click('mine');
+  assert.match(app.html(),/当前 \d+/);
+  assert.match(app.html(),/后续 \d+/);
+  assert.match(app.html(),/data-queued="zone:144\/4"/);
+  assert.doesNotMatch(app.html(),/data-queued="(?:zone:144\/[1235]|zone:145\/|league:kanto\/)/);
+  app.save.elite[144].r.t=4;
+  app.refresh();
+  assert.match(app.html(),/data-queued="zone:144\/5"/);
+  assert.doesNotMatch(app.html(),/data-queued="zone:144\/4"/);
+  app.click('atlas');
+  assert.match(app.html(),/按剩余关卡培养/);
+  assert.match(app.html(),/data-reference><summary>原培养路线 · 固定参考/);
+});
+test('无 Worker 也能暂停、继续、显示阵容，通关后不会留下已完成的旧结果',async()=>{
+  const app=open('regular',{},true);
+  app.save.elite={144:{r:{t:5},cx:{won:1}},145:{r:{t:5},cx:{caught:1}}};
+  app.save.eliteLeague=Object.fromEntries(['kanto','johto','hoenn','sinnoh','unova','kalos'].map(k=>[k,{t:5}]));
+  const before=JSON.stringify(app.save);
+  app.click('mine');
+  app.click('board-pause');
+  assert.match(app.status.innerHTML,/已暂停/);
+  app.click('board-play');
+  const start=performance.now();
+  while(!app.status.innerHTML.includes('重新试算')&&performance.now()-start<15000)
+    await new Promise(done=>setTimeout(done,20));
+  assert.match(app.status.innerHTML,/重新试算/);
+  app.click('mine');
+  assert.match(app.html(),/data-pending="zone:144\/cx2"/);
+  assert.match(app.html(),/异色急冻鸟 · 捕获/);
+  assert.match(app.html(),/ep-squad/);
+  assert.doesNotMatch(app.html(),/data-queued|data-pending="zone:145/);
+  assert.equal(JSON.stringify(app.save),before);
+  app.save.elite[144].cx.caught=100;
+  app.refresh();
+  assert.match(app.html(),/没有待打的关卡/);
+  assert.doesNotMatch(app.html(),/data-pending|data-queued/);
+  assert.deepEqual(app.writes,[]);
+});
+test('无匹配目标时移除无效按钮，仍可从资源规划回到单关',()=>{
   const app=open('chroma');
   app.click('mine');
+  app.click('advanced');
   assert.match(app.html(),/当前没有待挑战的异色首领/);
   assert.doesNotMatch(app.html(),/data-ep="start"/);
   app.click('quick');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.27.1
+// @version      1.28.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.27.1';
+  const VERSION = '1.28.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -29,7 +29,8 @@
     '/bundle/app.4fd8e4e847.js': 'v0.6.252',
     '/bundle/app.c278bcb03f.js': 'v0.6.26',
     '/bundle/app.2c1dc664ea.js': 'v0.6.27',
-    '/bundle/app.1c6ca6eb54.js': 'v0.6.281'
+    '/bundle/app.1c6ca6eb54.js': 'v0.6.281',
+    '/bundle/app.89a670ab8f.js': 'v0.6.281'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -376,7 +377,7 @@
   const BUILD_26='/bundle/app.c278bcb03f.js';
   const BUILD_27='/bundle/app.2c1dc664ea.js';
   const BUILD_281='/bundle/app.1c6ca6eb54.js';
-  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281];
+  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js'];
   const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
   const RAID_CORE={
     adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12','86ad0c89849caa676bbc7892'],
@@ -2431,6 +2432,33 @@
     .ep-quick .ep-grid b{font-size:14px;line-height:1.3;overflow-wrap:anywhere}
     .ep-quick .ep-grid .spark{color:#ffde8b}
     .ep-quick .ep-quiet{background:#322d49}
+    .ep .ep-board{font-variant-numeric:tabular-nums}
+    .ep .ep-board input{display:block;width:100%;min-height:44px;background:#26223a;color:#fff;border:1px solid #554e73;padding:7px 10px;font:inherit;font-size:16px;border-radius:11px;margin:0 0 9px}
+    .ep .ep-board input::placeholder{color:#bdb5d2;font-size:13px}
+    .ep .ep-board .ep-pair,.ep .ep-board .ep-title{min-width:0}
+    .ep .ep-board .ep-title{flex:1}
+    .ep .ep-board .ep-title small{margin-top:2px}
+    .ep .ep-board .ep-box{margin:0 0 7px}
+    .ep .ep-board .ep-box>summary{padding:10px;gap:8px}
+    .ep .ep-board .ep-box>summary:after{margin-left:0}
+    .ep .ep-board .ep-rate{white-space:nowrap;color:#c9c0e0;font-size:13px;font-weight:500}
+    .ep .ep-board .ep-rate b{display:inline;font-size:15px}
+    .ep .ep-board .ep-pair>div:first-child{min-width:0;overflow-wrap:anywhere}
+    .ep .ep-board [data-pending] .ep-grid b{font-size:13px}
+    @media(max-width:350px){.ep .ep-board .ep-rate{font-size:12px}.ep .ep-board .ep-rate b{font-size:14px}.ep .ep-board .ep-title>b,.ep .ep-board .ep-pair b:not(.ok,.warm){font-size:13px}}
+    .ep .ep-board .ep-squad{font-size:12px;line-height:1.55;display:block;font-weight:400;color:#d6cdef;margin-top:5px}
+    .ep .ep-board .ep-box[open] .ep-squad{display:none}
+    .ep .ep-board .ep-quick{gap:7px}
+    .ep .ep-board .ep-quick .ep-grid{margin:0}
+    .ep [data-board-status] .ep-pair{font-size:13px;color:#d5cce8;min-height:44px;margin-bottom:7px}
+    .ep [data-board-status] button{min-height:40px;white-space:nowrap}
+    .ep [data-board-status] progress{display:block;height:4px;margin:0 0 12px}
+    .ep .ep-board .ep-filters button{background:#302a45}
+    .ep .ep-board .ep-filters button[aria-pressed=true]{background:#204744}
+    .ep .ep-board .ep-side{font-weight:600;font-size:12px;white-space:nowrap}
+    .ep .ep-board .ep-back{margin-top:10px;background:#302a45}
+    .ep [data-reference]{margin-top:14px}
+    .ep [data-reference]>.ep-details{padding:8px 5px}
     .ep .ep-actions{display:grid;gap:10px;margin:10px 0}
     .ep .ep-actions>*{margin:0!important}
     .rd-nav button{color:#eeeafa;font-size:14px}
@@ -2515,6 +2543,14 @@
     }
     // 周二以巴黎自然日为准。只认游戏中出现的首领，不按日期推算服务器的周名单。
     const paris = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Paris', weekday: 'short' });
+    const lunarCalendar = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit',
+    });
+    function moonAt(now) {
+      const d = Object.fromEntries(lunarCalendar.formatToParts(now - 8 * 3600000).map(v => [v.type, v.value]));
+      const day = (Date.UTC(+d.year, +d.month - 1, +d.day) / 86400000 % 8 + 8) % 8;
+      return day < 2 ? 'full' : day === 4 || day === 5 ? 'new' : '';
+    }
     function raidInfo(s, opt, now, owned, kalos) {
       if(opt.noWeekly)return {blocked:true,enabled:false,live:0,raids:[]};
       const openDay = paris.format(now) === 'Tue';
@@ -2628,6 +2664,9 @@
       const team = (key, reg) => {
         const select = (ids) =>
           (ids || []).map((u) => byUid.get(u)).filter((i) => Number.isInteger(i) && mons[i].side === side(reg));
+        const live = s.adv.league;
+        const playing = live && key === 'league:' + live.reg ? select(live.team) : [];
+        if (playing.length) return playing;
         const custom = select(s.eventTeams?.[key]);
         return custom.length ? custom : select(s.team);
       };
@@ -2655,6 +2694,7 @@
         const attempts = fields.mcap ? fields.attempts : chroma === 2 ? count(progress?.tries) : 0;
         targets.push({
           ...fields,
+          cxDone: progress?.caught ? 2 : progress?.won ? 1 : 0,
           attempts,
           tag,
           reg,
@@ -2741,6 +2781,7 @@
         shop,
         unlocked,
         night,
+        moon: moonAt(now),
         wallet,
         auto: s.autoSwitch !== false,
         link,
@@ -2748,6 +2789,29 @@
       };
     }
     Object.assign(api, { read, label });
+    // read 给出每位对手的当前进度。后续关只预演，不改游戏进度，也不猜测未公布的周首领。
+    function remaining(p) {
+      const stages = [];
+      for (const f of p.targets) {
+        const wait = f.upcoming || (f.mega && f.live === false) ? 'week'
+          : f.moon && (!p.night || p.moon !== f.moon) ? f.moon
+          : f.when && (f.when === 'night') !== p.night ? f.when : '';
+        let parent = '';
+        const add = (t, chroma = 0, mcap = false) => {
+          const key = f.tag + ':' + f.id + '/' + (mcap ? 'capture' : chroma ? 'cx' + chroma : t);
+          stages.push({ ...f, key, t, mcap, chroma, parent, wait, now: !wait && !parent,
+            attempts: key === f.key ? f.attempts : 0 });
+          parent = key;
+        };
+        if (f.mcap) add(1, 0, true);
+        if (!f.chroma) for (let t = f.mcap ? 1 : f.t; t <= 5; t++) add(t);
+        if (f.tag !== 'zone' || !D.chroma?.knobs[f.foe] || f.cxDone === 2) continue;
+        if (!f.mega && !f.drive && f.chroma !== 2 && !f.cxDone) add(5, 1);
+        add(5, 2);
+      }
+      return stages;
+    }
+    api.remaining = remaining;
     const attributes = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
     function stats(p, m, f, health = 1) {
       const d = facts[m.id],
@@ -3101,6 +3165,32 @@
         }
       }
       const speed = (x) => x.b.values[5] * (x.s === 5 ? 0.25 : 1);
+      // 最多七个行动单位。固定比较次序，让同速抽签在各浏览器中消耗同一段随机序列。
+      // 先保留队首已有的顺序，再二分插入剩余成员，兼容原参考表的复算顺序。
+      function turnOrder(queue, rand) {
+        const earlier = (a,b) => speed(a) < speed(b) || (speed(a) === speed(b) && rand() < 0.5);
+        if (queue.length < 2) return queue;
+        const desc = earlier(queue[1],queue[0]);
+        let n = 2;
+        while (n < queue.length && earlier(queue[n],queue[n-1]) === desc) n++;
+        if (desc) for (let i=0,j=n-1; i<j; i++,j--) {
+          const t = queue[i];
+          queue[i] = queue[j];
+          queue[j] = t;
+        }
+        for (; n < queue.length; n++) {
+          const item = queue[n];
+          let lo = 0, hi = n;
+          while (lo < hi) {
+            const mid = (lo+hi) >> 1;
+            if (earlier(item,queue[mid])) hi = mid;
+            else lo = mid+1;
+          }
+          for (let j=n; j>lo; j--) queue[j] = queue[j-1];
+          queue[lo] = item;
+        }
+        return queue;
+      }
       function battle(squad, st, rand, stats) {
         const mine = squad.map(blankUnit),
           enemies = st.foes.map(blankUnit);
@@ -3136,7 +3226,7 @@
           if (!queue.length) {
             if (turns++ > 200 || stall++ > 8) return 1 - left();
             if (turns > 1) for (const e of foe) if (e.cd) e.cd--;
-            queue = [...active.filter((x) => x.h > 0), ...foe].sort((a, b) => speed(a) - speed(b) || rand() - 0.5);
+            queue = turnOrder([...active.filter((x) => x.h > 0), ...foe], rand);
           }
           const a = queue.pop();
           if (!a || a.h <= 0) continue;
@@ -3963,6 +4053,122 @@
       return result;
     }
     api.plan = plan;
+    // 首胜、捕获的战斗参数相同，保留两条进度，但只试算、计入培养收益一次。
+    const matchup = f => [f.tag, f.id, f.foe, f.chroma ? 'cx' : f.t, f.night].join('/');
+    async function scan(p, tasks, notify = () => {}) {
+      const tested = new Map(), rows = [];
+      for (const f of tasks) {
+        const key = matchup(f);
+        if (!tested.has(key)) {
+          // 单关比较不受前置关的胜率影响，展示时仍保留前置关系。
+          const result = await plan({ ...p, targets: [{ ...f, parent: '' }] }, {
+            mode: 'free', quality: 'normal', single: true, road: false, repeats: f.now ? 1280 : 640,
+          });
+          const {current, before} = result.rows[0];
+          tested.set(key, { current, before });
+        }
+        const row = {f, ...tested.get(key)};
+        rows.push(row);
+        await notify({ phase: 'scan', i: rows.length, n: tasks.length, row });
+      }
+      return rows;
+    }
+    api.scan = scan;
+    // 针对未通关的对局逐只试练。候选来自图鉴，排序不读固定榜、预设队伍或满图鉴分数。
+    async function prioritize(p, rows, choices, notify = () => {}) {
+      const targets = new Map(), tally = new Map();
+      for (const row of rows) {
+        const key = matchup(row.f);
+        if (!targets.has(key) || row.f.now) targets.set(key, row);
+      }
+      const todo = [...targets.values()].filter(x => x.before.n && x.before.win < 0.95);
+      const pool = choices.map(c => {
+        const m = p.mons[c.from], reg = m?.reg || facts[c.id].reg;
+        const side = m?.side || (!p.link ? 'all' : reg === p.link.to ? 'to' : 'from');
+        const unit = { ...m, u: m?.u ?? p.mons.length + c.id, reg, side, id: c.id, r: 5, lv: 100, sh: c.sh };
+        return { c, unit };
+      });
+      for (const [i, { f, before }] of todo.entries()) {
+        const ar = makeArena(p, f), team = before.team;
+        const roster = team.map(m => ({ m, v: scoreUnit(ar, m)[0] })).sort((a,b) => a.v-b.v);
+        const groups = [[], []], selected = new Set();
+        for (const {c, unit} of pool) {
+          if (unit.side !== f.side || (c.from < 0 && (c.id === f.foe || c.id === f.required))) continue;
+          const entry = { c, unit, v: scoreUnit(ar, unit) };
+          groups[+c.waiting].push(entry);
+          if (team.some(m => m.u === c.from && m.id === c.id)) selected.add(entry);
+        }
+        // 分开筛选已有和缺少的成员，防止稀有或尚未入手的形态挤掉直接可练的选择。
+        for (const group of groups) for (let k = 0; k < 4; k++) {
+          group.sort((a,b) => b.v[k] - a.v[k] || a.c.id - b.c.id);
+          for (const entry of group.slice(0, k ? 1 : 5)) selected.add(entry);
+        }
+        const finalists = [[], []];
+        for (const {c, unit} of selected) {
+          // 进化本体、传说、Mega、同种和互斥形态占用的旧位置都要腾出。
+          const keep = team.filter(m => compatible(unit,m));
+          const cuts = keep.length < 6 ? [null] : roster.slice(0,2).map(x => x.m);
+          let best;
+          for (const cut of cuts) {
+            const rest = keep.filter(m => m !== cut);
+            const at = team.findIndex(m => !rest.includes(m));
+            const line = rest.slice();
+            line.splice(at < 0 ? line.length : at, 0, unit);
+            if (!valid(f,line)) continue;
+            const probe = ar.simulate(line, 32, 911000);
+            if (!best || bestFirst(probe,best)<0) best = {...probe, line, c, unit};
+          }
+          if (best && best.win > before.win + 0.025) finalists[+c.waiting].push(best);
+        }
+        // 用未参与初筛的同一批随机数复算。换队本身能做到的提升不归功于升阶。
+        const n = 384, check = line => ar.simulate(line, n, 1281000).win;
+        const base = check(team);
+        for (const group of finalists) for (const {c,unit,line} of group.sort(bestFirst).slice(0,4)) {
+          const probe = check(line);
+          if (probe < base + 0.06) continue;
+          const prior = p.mons[c.from];
+          const alt = prior ? line.map(m => m === unit ? prior : m) : [];
+          const free = prior && valid(f,alt) ? check(alt) : 0;
+          const ref = Math.max(base,free);
+          if (probe-ref < Math.max(0.06, 1.96 * Math.sqrt((probe*(1-probe)+ref*(1-ref))/n))) continue;
+          // 最终展示和未通关页使用相同的基准与样本数。单独检查换上未培养成员也能取得的胜率。
+          const replay = t => ar.simulate(t,before.n,750000).win;
+          const win = replay(line);
+          const gain = win - Math.max(before.win, free > base ? replay(alt) : 0);
+          if (gain < 0.06) continue;
+          if (!tally.has(c.id)) tally.set(c.id,{ ...c, gains:[] });
+          const x = tally.get(c.id);
+          x.gains.push({key:f.key, now:f.now, win, base:before.win, gain, team:line.map(m=>m===unit?-1:m.u)});
+        }
+        await notify({phase:'rank',i:i+1,n:todo.length});
+      }
+      // 每组内逐次扣掉前面已覆盖的提升，同一只素材的互斥进化只取一个。
+      const result = [];
+      for (const waiting of [false,true]) {
+        const covered = new Map(), used = new Set();
+        const pool = [...tally.values()].filter(x => x.waiting === waiting);
+        while (pool.length) {
+          let best;
+          for (const x of pool) {
+            if (used.has(x.from)) continue;
+            const extra = x.gains.map(g => ({...g, extra:g.gain-(covered.get(g.key)||0)}))
+              .filter(g => g.extra >= 0.03);
+            if (!extra.length) continue;
+            const score = extra.reduce((sum,g) => sum+g.extra*(g.now?1:0.5),0) * (1+0.2*(1-x.need/15));
+            if (!best || score > best.score || (score === best.score && x.id < best.id))
+              best = {...x,score,gains:extra};
+          }
+          if (!best) break;
+          best.gains.sort((a,b) => +b.now - +a.now || b.extra - a.extra);
+          result.push(best);
+          if (best.from >= 0) used.add(best.from);
+          for (const g of best.gains) covered.set(g.key,g.gain);
+          pool.splice(pool.findIndex(x => x.id === best.id),1);
+        }
+      }
+      return result;
+    }
+    api.prioritize = prioritize;
     function interval(win, n) {
       if (!n) return [0, 1];
       const z = 1.96,
@@ -3974,7 +4180,7 @@
     }
     api.interval = interval;
     async function review(base, rows, history, steps, alternatives, opt, tell) {
-      const n = precision(opt).full * 2,
+      const n = opt.repeats || precision(opt).full * 2,
         pass = (x) => x.n > 0 && x.win >= opt.threshold;
       const stages = [base];
       for (const act of steps) stages.push(upgraded(stages.at(-1), act));
@@ -4184,6 +4390,24 @@
         done = shiny?.id === id && r === 5 && shiny.lv === 100;
       return { id, shiny, normal, locked, path, missing, done, need };
     }
+    function potential(p) {
+      const choices = [];
+      for (const id of Object.keys(D.mons).map(Number)) {
+        const s = inspect(id,p);
+        if (s.done) continue;
+        const source = s.shiny || (D.mons[id].lg && s.normal);
+        const trained = source?.id === id && source.r === 5 && source.lv === 100;
+        const m = trained ? null : source;
+        const r = m?.r || 0;
+        const route = m ? paths(id).get(m.id) : [];
+        const missing = route.map(t => t.mega ? (m.sh ? 's.' : 'g.') + t.mega : t.need)
+          .filter(k => k && !p.wallet[k]);
+        const party = route.find(t => t.party && !p.mons.some(x => x.id === t.party && x.side === m.side))?.party;
+        choices.push({id, from:m ? m.u : -1, sh:m ? m.sh : true, need:15-r*(r+1)/2,
+          missing, party, waiting:!m || !!missing.length || !!party});
+      }
+      return choices;
+    }
     // 成型顺序与战斗出场顺序分开。相同品级的双属性宝石可以混付。
     const priority = [103, 72481, 250, 464, 589, 609, ...book.slice(6)];
     function budget(count, p) {
@@ -4356,6 +4580,7 @@
       tested: tested + (newer?.fairy.n || 0),
       paths,
       inspect,
+      potential,
       priority,
       budget,
       merit,
@@ -4505,11 +4730,18 @@
       ['neutral', '不分颜色'],
     ];
     // 全图鉴页只读。保存独立的选项和快照，不覆盖用户上一次存档试算。
-    let atlas, road;
+    let atlas, road, board;
     function resetRoad() {
+      stopBoard();
+      board = null;
       road = {
         open: false,
         tab: 'path',
+        reference: false,
+        query: '',
+        later: false,
+        waiting: false,
+        showAll: false,
         count: 8,
         p: null,
         sig: '',
@@ -4589,15 +4821,15 @@
     const roadSwitch = () =>
       '<div class="ep-tabs rd-switch">' +
       rdNav('quick', '打精英', quick && !road.open) +
-      rdNav('mine', '培养规划', !quick && !road.open) +
-      rdNav('atlas', '全图鉴', road.open) +
+      rdNav('mine', '未通关', road.open ? road.tab === 'pending' : !quick) +
+      rdNav('atlas', '全图鉴', road.open && road.tab !== 'pending') +
       '</div>';
     const goalMark = (id) => {
       const a = roadModel(),
         i = a.book.indexOf(id);
-      if (i >= 0) return '全图鉴 · ' + (i < 6 ? '主力' : i < 8 ? '核心替补' : '专项替补');
+      if (i >= 0) return '固定参考 · ' + (i < 6 ? '主力' : i < 8 ? '核心替补' : '专项替补');
       if (Object.values(db.stones).some((s) => s.base === id && a.book.includes(s.id)))
-        return '全图鉴 · 后续可转 Mega，保留阶数';
+        return '固定参考 · 后续可转 Mega，保留阶数';
       return '';
     };
     function roadKey(p) {
@@ -4624,9 +4856,171 @@
         p.mons.map((m) => [m.id, m.sh, m.side, m.r, m.lv, m.cap]),
       ]);
     }
+    // 两页共用一轮只读计算。切换对手、普通经验和背包变化不用重跑战斗。
+    function stopBoard() {
+      if (!board?.job) return;
+      clearTimeout(board.job.timer);
+      board.job.worker?.terminate();
+      board.job = null;
+    }
+    function boardKeys(p) {
+      const roster = fingerprint([who, p.bonus, p.link, p.auto,
+        p.mons.map(({xp, ...unit}) => unit)]);
+      const progress = fingerprint([p.unlocked,p.night,p.moon,p.raid?.date,p.bonus,p.link,p.auto,
+        p.targets.map(({attempts, ...f}) => f),
+        p.mons.map(({xp,lv, ...m})=>[m,lv===100 && m.r===5]),
+        Object.entries(p.wallet).filter(([k]) => !k.includes('candy') && !(k in db.gems))]);
+      return {roster,progressKey:progress,rank:roster+'/'+progress};
+    }
+    function prepareBoard(p) {
+      const keys = boardKeys(p);
+      if (board?.rank === keys.rank) return;
+      const tasks = engine.remaining(p).sort((a,b) => +b.now - +a.now || +!!a.parent - +!!b.parent);
+      const rows = new Map();
+      if (board?.roster === keys.roster) {
+        for (const f of tasks) {
+          const row = board.rows.get(f.key);
+          if (row && row.f.foe === f.foe && row.f.night === f.night && row.f.side === f.side &&
+            row.f.team.join() === f.team.join() && (!f.now || row.before.n >= 1280)) {
+            rows.set(f.key, {...row,f});
+          }
+        }
+      }
+      const paused = !!board?.paused;
+      stopBoard();
+      board = {...keys,p,tasks,rows,byKey:new Map(tasks.map(f => [f.key,f])),job:null,paused,
+        wantRank:false,picks:null,error:'',progress:null};
+      if (!tasks.some(f=>f.now)) road.later = true;
+      else if (!tasks.some(f=>!f.now)) road.later = false;
+    }
+    function runBoard() {
+      const b = board;
+      if (!b || !road.open || !b.tasks.length || !root.querySelector('[data-board-status]')) return;
+      if (road.tab === 'path') b.wantRank = true;
+      if (b.job || b.paused || b.error) return;
+      const tasks = b.tasks.filter(f => !b.rows.has(f.key));
+      const ranking = !tasks.length;
+      if (ranking && (!b.wantRank || b.picks)) return;
+      const work = b.job = {ranking};
+      const active = () => b === board && work === b.job;
+      const planner = engine;
+      const payload = ranking ? [b.p, b.tasks.map(f=>b.rows.get(f.key)), atlas.potential(b.p)] : [b.p,tasks];
+      const method = ranking ? 'prioritize' : 'scan';
+      b.progress = null;
+      refreshStatus();
+      function progress(x) {
+        if (!active()) return;
+        if (x.row) b.rows.set(x.row.f.key, x.row);
+        b.progress = x;
+        const now = performance.now();
+        if (!work.last || now-work.last > 250 || x.i === x.n) {
+          work.last = now;
+          refreshStatus();
+          if (!ranking && road.tab === 'pending' && (road.later === !x.row.f.now || !x.row.f.now && !work.pastNow)) {
+            refreshRoster();
+            work.pastNow = !x.row.f.now;
+          }
+        }
+      }
+      function finish(picks) {
+        if (!active()) return;
+        stopBoard();
+        b.progress = null;
+        if (ranking) {
+          b.picks = picks;
+          road.waiting = !picks.some(x=>!x.waiting) && picks.some(x=>x.waiting);
+          road.showAll = false;
+        }
+        refreshStatus();
+        if (road.tab === 'path') refreshGrowth();
+        else if (!ranking) refreshRoster();
+        if (!ranking) runBoard();
+      }
+      async function fallback() {
+        if (!active() || work.fallback) return;
+        work.fallback = true;
+        clearTimeout(work.timer);
+        work.worker?.terminate();
+        if (!ranking) payload[1] = tasks.filter(f=>!b.rows.has(f.key));
+        const pause = () => new Promise(done=>setTimeout(done,12));
+        try {
+          await pause();
+          if (!active()) return;
+          const result = await planner[method](...payload,async x=>{
+            if (!active()) throw Error('已暂停');
+            progress(x);
+            await pause();
+            if (!active()) throw Error('已暂停');
+          });
+          finish(result);
+        } catch (err) {
+          if (!active()) return;
+          stopBoard();
+          b.error = err.message || '计算中断';
+          refreshStatus();
+        }
+      }
+      let url;
+      try {
+        const src = createPlanner.toString() +
+          '\nself.onmessage=async({data:[db,method,args]})=>{try{' +
+          'const result=await createPlanner(db)[method](...args,x=>self.postMessage({x}));' +
+          'self.postMessage({done:true,picks:method==="scan"?null:result})}catch(e){self.postMessage({error:true})}}';
+        url = URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
+        const worker = work.worker = new Worker(url);
+        worker.onmessage = ({data:m})=>{
+          if (!active() || work.fallback) return;
+          clearTimeout(work.timer);
+          if (m.error) fallback();
+          else if (m.done) finish(m.picks);
+          else {
+            progress(m.x);
+            work.timer = setTimeout(fallback,30000);
+          }
+        };
+        worker.onerror = ev=>{ ev.preventDefault(); fallback(); };
+        worker.onmessageerror = fallback;
+        work.timer = setTimeout(fallback,12000);
+        worker.postMessage([db,method,payload]);
+      } catch { fallback(); }
+      finally { if (url) URL.revokeObjectURL(url); }
+    }
+    function boardClick(k) {
+      if (!board || !road.open) return true;
+      if (k === 'board-now' || k === 'board-later') {
+        road.later = k === 'board-later';
+        refreshRoster(true);
+      } else if (k === 'board-pause') {
+        stopBoard();
+        board.paused = true;
+        refreshStatus();
+        refreshRoster();
+      } else if (k === 'board-play') {
+        board.paused = false;
+        board.error = '';
+        runBoard();
+      } else if (k === 'board-refresh') {
+        stopBoard();
+        board = null;
+        if (roadRefresh()) paint();
+      } else if (k === 'board-clear') {
+        road.query = '';
+        const input = root.querySelector('[data-board-query]');
+        if (input) input.value = '';
+        refreshRoster(true);
+      } else if (k === 'board-ready' || k === 'board-waiting' || k === 'board-more') {
+        if (k === 'board-more') road.showAll = !road.showAll;
+        else {
+          road.waiting = k === 'board-waiting';
+          road.showAll = false;
+        }
+        refreshGrowth();
+      }
+      return true;
+    }
     function roadRefresh(current) {
       try {
-        const { owner, data, key } = current || snapshot();
+        const { owner, data } = current || snapshot(true);
         if (owner !== who) {
           resetRoad();
           update();
@@ -4634,12 +5028,8 @@
         }
         road.p = data;
         road.sig = roadKey(data);
-        if (report) stale = key !== sig;
-        else {
-          view = data;
-          sig = key;
-        }
         roadModel();
+        prepareBoard(data);
         road.open = true;
         problem = '';
         return true;
@@ -4650,12 +5040,17 @@
       }
     }
     function roadClick(k, target) {
-      if (k === 'atlas' || k === 'rd-refresh') {
-        if (roadRefresh()) paint();
+      if (k === 'atlas' || k === 'mine' || k === 'rd-refresh') {
+        if (roadRefresh()) {
+          if (k !== 'rd-refresh') road.tab = k === 'mine' ? 'pending' : 'path';
+          paint();
+        }
         return true;
       }
-      if (k === 'quick' || k === 'mine') {
+      if (k.startsWith('board-')) return boardClick(k);
+      if (k === 'quick' || k === 'advanced') {
         road.open = false;
+        stopBoard();
         if (quick !== (k === 'quick')) {
           quick = k === 'quick';
           update();
@@ -4668,6 +5063,10 @@
             update();
             return true;
           }
+        }
+        if (report) {
+          try { stale = snapshot().key !== sig; }
+          catch { update(); return true; }
         }
         paint();
         return true;
@@ -4867,6 +5266,11 @@
       if (node) node.innerHTML = rdResults();
     }
     function roadInput(ev) {
+      if (road.open && ev.target.hasAttribute?.('data-board-query')) {
+        road.query = ev.target.value;
+        if (!ev.isComposing) refreshRoster(true);
+        return;
+      }
       if (road.open && ev.target.dataset.road === 'q') {
         road.q = ev.target.value;
         if (!ev.isComposing) rdUpdateList();
@@ -4874,6 +5278,12 @@
     }
     function roadExpand(ev) {
       const el = ev.target;
+      if (road.open && el.hasAttribute?.('data-reference')) road.reference = el.open;
+      if (road.open && el.open && el.dataset.pending) {
+        const row = board?.rows.get(el.dataset.pending);
+        const detail = el.querySelector('.ep-details');
+        if (row && detail && !detail.childElementCount) detail.innerHTML = pendingTeam(row);
+      }
       if (!road.open || !el.open) return;
       if (el.dataset.candidate) {
         const details = el.querySelector('.ep-details');
@@ -4885,11 +5295,12 @@
       }
     }
     function roadPanel() {
+      if (road.tab === 'pending') return pendingPanel();
       const nav =
         '<div class="ep-filters rd-nav">' +
         rdNav('rd-path', '培养路线', road.tab === 'path') +
-        rdNav('rd-list', '图鉴排名', road.tab === 'list') +
-        rdNav('rd-battle', '精英换人', road.tab === 'battle') +
+        rdNav('rd-list', '固定评分', road.tab === 'list') +
+        rdNav('rd-battle', '参考换人', road.tab === 'battle') +
         '</div>';
       const notice =
         '<div class="ep-note warm" data-road-fresh hidden>存档或时段有变化。' +
@@ -5134,7 +5545,7 @@
         return [target, '可准备升到 ' + grade(r.r + 1) + ' 阶'];
       }
       if (pending) return pending;
-      if (b.rows.every((x) => x.done)) return ['本组已练满', '去精英换人查对局'];
+      if (b.rows.every((x) => x.done)) return ['本组已练满', '去参考换人查对局'];
       return ['先补齐异色目标', '点开成员查看进化条件'];
     }
     function rdFarm(b) {
@@ -5297,7 +5708,7 @@
         summary +
         test +
         lineup +
-        note('可到图鉴排名点开任意宝可梦，用「试换」对比这支队伍。') +
+        note('可到固定评分点开任意宝可梦，用「试换」对比这支队伍。') +
         button('rd-list', '去图鉴选一只试换', 'ep-light') +
         more(
           '胜率与换人说明',
@@ -5330,7 +5741,152 @@
       }
       return html;
     }
+    function boardStatus() {
+      const b = board;
+      if (!b.tasks.length) return '';
+      const ranking = b.job?.ranking || (b.rows.size === b.tasks.length && b.wantRank && !b.picks);
+      const busy = b.rows.size < b.tasks.length || ranking;
+      const action = b.error || (b.paused && busy) ? button('board-play', b.error ? '重试' : '继续', 'ep-quiet')
+        : busy ? button('board-pause','暂停','ep-quiet') : button('board-refresh','重新试算','ep-quiet');
+      const done = ranking ? b.progress?.i || 0 : b.rows.size;
+      const total = ranking ? b.progress?.n || 0 : b.tasks.length;
+      const headline = b.error ? '试算中断' : b.paused && busy ? '已暂停'
+        : ranking ? '正在比较培养收益' : busy ? '试算阵容' : '未通关 ' + total + ' 场';
+      return pair(headline + (busy && total ? ' · ' + done + ' / ' + total : ''),action) +
+        (busy && total ? '<progress aria-label="计算进度" max="'+total+'" value="'+done+'"></progress>' : '') +
+        (b.levelChanged ? pair('<small class="warm">练度有变化，仍显示上次结果</small>',
+          button('board-refresh','更新','ep-quiet')) : '') +
+        (b.error ? note(text(b.error),'warm') : '');
+    }
+    function refreshStatus() {
+      const el = root?.querySelector('[data-board-status]');
+      if (el && road.open && (road.tab === 'pending' || road.tab === 'path')) el.innerHTML = boardStatus();
+    }
+    function pendingTitle(f) {
+      return f.chroma ? '异色' + pokemon(f.foe) + (f.chroma === 1 ? ' · 首胜' : ' · 捕获')
+        : name(f) + (f.mcap ? '' : '阶');
+    }
+    function pendingHint(f) {
+      const prev = board.byKey.get(f.parent);
+      const gate = prev ? '先过' + (prev.mcap ? '普通捕获' : prev.chroma ? '异色首胜' : grade(prev.t)+'阶') : '';
+      const time = {week:'等团战开放',full:'等满月夜',new:'等新月夜',night:'等夜晚',day:'等白天'}[f.wait];
+      return [time || (f.live ? '本周团战' : ''),gate].filter(Boolean).join(' · ');
+    }
+    function pendingTeam({f,current,before}) {
+      const valid = before.n > 0;
+      const other = current.n && current.team.map(m=>m.u).join() !== before.team.map(m=>m.u).join();
+      return '<div class="ep-quick">' +
+        (valid ? pair('<b>推荐出场顺序</b>', '<small>'+ before.n +' 场模拟</small>') +
+          quickTeam(before.team) + (before.team.length < 6 ? note('留空 '+(6-before.team.length)+' 个位置。') : '') :
+          note('没有可用队员，请检查地区限制和队伍。','warm')) +
+        (other ? more('原队 · '+pct(current.win),quickTeam(current.team)) :
+          note(current.n ? '原队就是这套阵容。' : '原队不可用，未计原队胜率。')) +
+        (f.chroma === 2 || f.mcap ? note('这里只计算击败首领的概率，捕获另算。') : '') +
+        (f.tag === 'league' ? note('胜率按从头打完整个联盟计算。') : '') +
+        (!f.now ? note('后续预演，按目前练度单独计算。') : '') + '</div>';
+    }
+    function pendingRow(f) {
+      const row = board.rows.get(f.key), hint = pendingHint(f);
+      const title = '<b>' + text(pendingTitle(f)) + '</b>' + (hint ? '<small>'+hint+'</small>' : '');
+      if (!row) return '<div class="ep-box" data-queued="'+text(f.key)+'"><div class="ep-pair" style="padding:10px">' +
+        '<div class="ep-title">'+ title +'</div><small>待算</small></div></div>';
+      const {current,before} = row;
+      const rate = q => q.n ? pct(q.win) : '—';
+      const team = before.n ? before.team.map(m=>text(monName(m)).replace('✦ ','✦')).join('、') : '暂无可用阵容';
+      return '<details class="ep-box" data-pending="'+text(f.key)+'"><summary><div class="ep-title">'+
+        pair('<div>'+title+'</div>','<span class="ep-rate">'+rate(current)+' → <b class="'+(before.win>=0.5?'ok':'warm')+'">'+
+          rate(before)+'</b></span>') + '<span class="ep-squad">'+team+'</span></div></summary><div class="ep-details"></div></details>';
+    }
+    function boardEmpty() {
+      return note(!board.p.unlocked ? '神奥森林徽章解锁精英挑战。' : '按当前持有和解锁进度，没有待打的关卡。','ok');
+    }
+    function pendingBody(search = false) {
+      if (!board.tasks.length) return boardEmpty();
+      const q = road.query.trim().toLowerCase();
+      const matches = board.tasks.filter(f => !q || (pendingTitle(f)+' '+engine.label[f.reg] +
+        (f.mega?' mega 团战':'')).toLowerCase().includes(q));
+      const current = matches.filter(f=>f.now), later = matches.filter(f=>!f.now);
+      if (search && matches.length && !(road.later ? later : current).length) road.later = !road.later;
+      const list = road.later ? later : current;
+      if (!road.later && list.every(f=>board.rows.has(f.key)))
+        list.sort((a,b)=>board.rows.get(b.key).before.win-board.rows.get(a.key).before.win);
+      if (road.later) {
+        const order = new Map(board.p.targets.map((f,i)=>[f.tag+f.id,i]));
+        list.sort((a,b)=>order.get(a.tag+a.id)-order.get(b.tag+b.id));
+      }
+      return '<div class="ep-filters">'+rdNav('board-now','当前 '+current.length,!road.later)+
+        rdNav('board-later','后续 '+later.length,road.later)+'</div>'+
+        (list.length ? '<div class="rd-heading"><span>点开查看顺序和练度</span><span>原队 → 推荐胜率</span></div>'+
+          '<div data-board-list>'+list.map(pendingRow).join('')+'</div>' :
+          note(q?'没有匹配的未通关挑战。':road.later?'没有后续关卡。':'目前没有可直接打的关卡。')+
+          (q ? button('board-clear','清空搜索','ep-quiet') : ''));
+    }
+    function refreshRoster(reset = false) {
+      const el = root?.querySelector('[data-board-body]');
+      if (!el || !road.open || road.tab !== 'pending') return;
+      if (reset) { el.innerHTML = pendingBody(true); return; }
+      const queued = el.querySelectorAll('[data-queued]');
+      if (!queued.length) return;
+      for (const node of queued) {
+        const row = board.rows.get(node.dataset.queued);
+        if (row) node.outerHTML = pendingRow(row.f);
+      }
+      if (!road.later && root.scrollTop < 60 && !el.querySelector('[data-queued],details[open]'))
+        el.innerHTML = pendingBody();
+    }
+    function pendingPanel() {
+      return '<div class="ep-board"><div data-board-status>'+boardStatus()+'</div>' +
+        (board.tasks.length ? '<input data-board-query type="search" aria-label="搜索未通关挑战" placeholder="搜索对手、地区或异色" value="'+
+          text(road.query)+'">' : '') +
+        '<div data-board-body>'+pendingBody()+'</div>' +
+        button('advanced','更多 · 资源规划','ep-quiet ep-back') + '</div>';
+    }
+    function growthRow(x,i) {
+      const m = road.p.mons[x.from], s = atlas.inspect(x.id,road.p);
+      const gains = x.gains, top = gains[0];
+      const stage = g => pendingTitle(board.byKey.get(g.key));
+      const detail = m ? (m.id === x.id ? '' : pokemon(m.id)+' → ') + level(m) +
+        (x.missing.length ? ' · 缺进化道具' : x.party ? ' · 缺同队成员' : '') : '待获取异色';
+      const caption = '<div class="ep-title"><b>'+(i+1)+'. '+(x.sh?'✦ ':'普通 ')+text(pokemon(x.id))+'</b>'+
+        '<small>'+text(detail)+'</small><small class="ok">'+text(stage(top))+' '+pct(top.base)+' → '+pct(top.win)+'</small></div>'+
+        '<span class="ep-side">收益 '+gains.length+' 关</span>';
+      const examples = gains.map(g => pair('<span class="ep-side '+(g.now?'ok':'')+'">'+(g.now?'当前':'后续')+
+        '</span> '+text(stage(g)), '<span class="ep-rate">'+pct(g.base)+' → '+pct(g.win)+'</span>', 'ep-small'));
+      const line = top.team.map(u=>u < 0 ? {id:x.id,sh:x.sh,r:5,lv:100} : road.p.mons[u]);
+      const source = m && !x.sh ? note('在库普通版　'+text(monName(m))+' · '+level(m))+
+        (x.missing.length ? note('缺少 '+x.missing.map(resource).join('、'),'warm') : '') : rdPossession(s);
+      return '<details class="ep-box" data-grow="'+x.id+'"><summary>'+caption+'</summary><div class="ep-details">'+
+        source + rdBill({...s,need:x.need}) + examples.slice(0,3).join('') +
+        more(text(stage(top))+' · 练成后阵容','<div class="ep-quick">'+quickTeam(line)+'</div>') +
+        (examples.length > 3 ? more('其余 '+(examples.length-3)+' 关',examples.slice(3).join('')) : '') +
+        (x.waiting ? more('获取途径',rdWhere(x.id)) : '')+'</div></details>';
+    }
+    function growthBody() {
+      if (!board.tasks.length) return boardEmpty();
+      if (!board.picks) return note('先试算剩余关卡，再比较练满每只的收益。') +
+        button('mine','先看阵容','ep-light');
+      if (!board.picks.length) return note('暂时没有找到能明显提高胜率的培养目标。可以先用现有阵容。','ok');
+      const count = board.picks.filter(x=>!x.waiting).length;
+      const rows = board.picks.filter(x=>x.waiting === road.waiting);
+      return '<div class="ep-filters">'+rdNav('board-ready','已有 '+count,!road.waiting)+
+        rdNav('board-waiting','待补齐 '+(board.picks.length-count),road.waiting)+'</div>'+
+        (rows.length ? rows.slice(0,road.showAll?rows.length:8).map(growthRow).join('') : note('这一组暂无明显提升。'))+
+        (rows.length > 8 ? button('board-more',road.showAll?'收起':'再看 '+(rows.length-8)+' 只','ep-quiet ep-back') : '')+
+        more('怎么算的',note('用当前图鉴加成，逐只预演到 100 级Ⅴ阶。先筛选对局合适的候选，再复算换人前后的胜率。单项收益不能相加。')+
+          note('只看推荐队胜率低于 95% 的未通关对局。每组内当前关权重是后续的两倍，已覆盖的提升扣除后再排下一只。相同难度的首胜和捕获只算一次。')+
+          note('先独立复算 384 场，入围后按原关卡场次复测。提升至少 6 个百分点才计入。宝石需求越少，优先级略高。待补齐包括缺异色、道具或同队成员。'));
+    }
+    function refreshGrowth() {
+      const el = root?.querySelector('[data-growth]');
+      if (el && road.open && road.tab === 'path') el.innerHTML = growthBody();
+    }
     function rdPath() {
+      return '<div class="ep-board">'+pair('<b>按剩余关卡培养</b>','<small>目标 100 级 · Ⅴ阶</small>','ep-small')+
+        '<div data-board-status>'+boardStatus()+'</div><div data-growth>'+growthBody()+'</div></div>'+
+        '<details class="ep-box" data-reference'+(road.reference?' open':'')+'><summary>原培养路线 · 固定参考</summary>'+
+        '<div class="ep-details">'+rdReference()+'</div></details>';
+    }
+    function rdReference() {
       const b = atlas.budget(road.count, road.p),
         t = atlas.summary(road.count),
         cx = atlas.summary(road.count, true);
@@ -5422,7 +5978,7 @@
         rdGoals(b.rows) +
         choices +
         note('优先异色，先完成常规进化再升阶。传说可先用普通版。双占位会同时用掉传说和 Mega 名额。') +
-        button('rd-battle', '查看精英换人', 'ep-light')
+        button('rd-battle', '查看参考换人', 'ep-light')
       );
     }
 
@@ -5481,7 +6037,7 @@
       const drawer = document.querySelector('[data-mr-go]');
       return Number(code || drawer?.getAttribute('data-mr-go')) || 0;
     }
-    function snapshot() {
+    function snapshot(all = false) {
       const s = readSnapshot().save;
       if (!s || !seedOf(s)) throw Error('请先进入游戏，再点刷新。');
       const b = bundlePath();
@@ -5501,11 +6057,12 @@
         if (!db.modern && settings.scope === 'mega') settings.scope = 'all';
       }
       if(c.weekly===false&&settings.scope==='mega')settings.scope='all';
-      const options = quick ? { scope:'all', mode:'free', quality:'normal', road:false } : settings;
+      const options = quick || all ? { scope:'all', mode:'free', quality:'normal', road:false } : settings;
       const now=Date.now();
       const published=db.modern&&c.weekly!==false?publishedRaid(cachedSchedule(),now):null;
-      const data = engine.read(s, { ...options, now, published, preview:quick, noWeekly:c.weekly===false, weekBoss: db.modern ? visibleRaid() : 0 }),
+      const data = engine.read(s, { ...options, now, published, preview:quick || all, noWeekly:c.weekly===false, weekBoss: db.modern ? visibleRaid() : 0 }),
         owner = fingerprint(seedOf(s));
+      if (all) return {data, owner};
       if (quick) {
         const last = who === owner ? opponent : '';
         const selected = data.targets.find(f => f.key === last) ||
@@ -5602,7 +6159,7 @@
             check('candy', '用糖果') +
             check('rank', '升阶') +
             check('evo', '进化 / Mega') +
-            (settings.mode === 'long' ? check('road', '参考全图鉴') : '') +
+            (settings.mode === 'long' ? check('road', '参考固定评分') : '') +
             '</div>') +
         note('按当前等级、背包与组队限制试算。限时关按开放时估算。') +
         (free
@@ -5710,7 +6267,7 @@
           content+=note('没有符合本关限制的队员。请检查队伍和地区解锁进度。','warm');
         } else {
           const capture=target.mcap||target.chroma===2;
-          const hint=best.win===0?'这次没打赢，可以去「培养规划」看先练谁。':
+          const hint=best.win===0?'这次没打赢，可以去「全图鉴」看先练谁。':
             capture?'这里显示战斗胜率，获胜后另算捕获概率。':target.tag==='league'?'胜率按打完整个联盟计算。':'';
           const alt=row.alternate;
           const size=q=>q.team.length===6?'满编':q.team.length+' 只';
@@ -5852,7 +6409,8 @@
         data = quick ? {...view, targets:view.targets.filter(f=>f.key===opponent)} : view,
         id = sig,
         user = who,
-        opts = quick ? {mode:'free',quality:'normal',road:false,single:true} : { ...settings };
+        opts = quick ? {mode:'free',quality:'normal',road:false,single:true,
+          repeats:engine.remaining(data)[0]?.now ? 1280 : 640} : { ...settings };
       report = null;
       paint();
       const fail = (err) => {
@@ -6493,6 +7051,7 @@
               ? results()
               : home();
       root.innerHTML = (view && !loading ? roadSwitch() : '') + (problem ? note(text(problem), 'warm') : '') + body;
+      if (useRoad && (road.tab === 'pending' || road.tab === 'path')) runBoard();
       if (!quick && report && settings.scope === 'mega' && tab === 'teams' && !road.open && filter === 'all') {
         const detail = root.querySelector('[data-fight]');
         if (detail) detail.open = true;
@@ -6668,7 +7227,7 @@
       checkedAt = Date.now();
       let hereData;
       try {
-        hereData = snapshot();
+        hereData = snapshot(road.open);
       } catch {
         hereData = null;
       }
@@ -6680,14 +7239,20 @@
         return;
       }
       if (road.open) {
-        if (report && hereData.key !== sig) stale = true;
         const changed = road.sig !== roadKey(hereData.data);
-        // 仅在当前培养组的完成名单改变时刷新，普通经验变化不打断阅读。
-        if (changed && road.tab === 'path' && atlas.book.slice(0, road.count).some(
-          (id) => atlas.inspect(id, road.p).done !== atlas.inspect(id, hereData.data).done
-        )) {
-          if (roadRefresh(hereData)) paint(true);
-          return;
+        if (road.tab === 'path' || road.tab === 'pending') {
+          const keys = boardKeys(hereData.data);
+          if (!board || board.progressKey !== keys.progressKey) {
+            if (roadRefresh(hereData)) paint(true);
+            return;
+          }
+          // 挂机练级时不能因普通队员升一级就反复清空整轮计算。
+          if (board.rank !== keys.rank) {
+            if (!board.levelChanged) { board.levelChanged = true; refreshStatus(); }
+            const hint = root.querySelector('[data-road-fresh]');
+            if (hint) hint.hidden = true;
+            return;
+          }
         }
         const hint = root.querySelector('[data-road-fresh]');
         if (hint) hint.hidden = !changed;

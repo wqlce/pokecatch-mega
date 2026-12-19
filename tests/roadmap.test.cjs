@@ -276,6 +276,49 @@ const {db: modern, sim: raids, guide: revised} = vm.runInNewContext(
   '({db,sim,guide:createRoadmap(db,readRoadData(),sim)})', {}, {timeout:5000}
 );
 const tuesday = Date.parse('2026-12-15T04:00Z');
+test('未通关列表逐阶展开，按当前进度过滤，区分异色首胜、捕获和联盟',()=>{
+  const s=sample([144,145,146,150,250]);
+  for(const m of s.mons)s.dex[m.id]={caught:1};
+  s.elite={144:{t:3,r:{t:2}},145:{r:{t:5}},146:{r:{t:5},cx:{won:1}},
+    150:{r:{t:5},cx:{caught:1}},250:{t:4}};
+  s.eliteLeague={kanto:{t:3},johto:{t:5}};
+  const p=raids.read(s,{now:tuesday,night:false});
+  const raw=JSON.stringify(p), rows=raids.remaining(p);
+  const stages=key=>Array.from(rows.filter(f=>f.key.startsWith(key+'/')),f=>f.key.split('/')[1]);
+  assert.deepEqual(stages('zone:144'),['3','4','5','cx1','cx2']);
+  assert.deepEqual(stages('zone:145'),['cx1','cx2']);
+  assert.deepEqual(stages('zone:146'),['cx2']);
+  assert.deepEqual(stages('zone:150'),[]);
+  assert.deepEqual(stages('zone:250'),['5','cx1','cx2']);
+  assert.deepEqual(stages('league:kanto'),['4','5']);
+  assert.deepEqual(stages('league:johto'),[]);
+  assert.equal(new Set(rows.map(x=>x.key)).size,rows.length);
+  assert.equal(rows.filter(f=>f.id===144&&f.now).length,1);
+  assert.equal(rows.find(f=>f.key==='zone:144/cx2').parent,'zone:144/cx1');
+  assert.equal(rows.find(f=>f.key==='league:kanto/5').parent,'league:kanto/4');
+  assert.equal(JSON.stringify(p),raw);
+});
+
+test('未通关列表区分限时关卡、周团战预告与开放中团战，Mega 没有异色首胜',()=>{
+  const s=sample([483,484,488,491,380]);
+  for(const m of s.mons)s.dex[m.id]={caught:1};
+  const list=(opt={})=>raids.remaining(raids.read(s,{now:tuesday,weekBoss:73801,night:true,...opt}));
+  const all=list(), week=all.filter(f=>f.mega);
+  assert.deepEqual(Array.from(week,x=>x.key.split('/')[1]),['capture','1','2','3','4','5','cx2']);
+  assert.equal(week.filter(x=>x.now).length,1);
+  assert.equal(week.map(x=>x.mcap).filter(Boolean).length,1);
+  assert.equal(week[1].parent,week[0].key);
+  assert.equal(all.some(f=>f.id===483&&f.now),false);
+  assert.equal(all.some(f=>f.id===484&&f.now),true);
+  assert.equal(list({night:false}).some(f=>f.moon&&f.now),false);
+  const upcoming=list({now:tuesday-86400000,preview:true,published:{id:73801,upcoming:true}}).filter(f=>f.mega);
+  assert.equal(upcoming.length,7);
+  assert(upcoming.every(f=>!f.now));
+  s.elite={73801:{mc:{caught:1},r:{t:4}}};
+  assert.deepEqual(Array.from(list().filter(f=>f.mega),f=>f.key),['zone:73801/5','zone:73801/cx2']);
+  s.elite[73801]={mc:{caught:1},r:{t:5},cx:{caught:1}};
+  assert(!list().some(f=>f.mega));
+});
 test('只认巴黎周二的实际首领，手选预演仍检查本体与联盟解锁', () => {
   const s=sample([382,383]);
   const read=options=>raids.read(s,{scope:'mega',now:tuesday,...options});
@@ -351,6 +394,48 @@ test('代欧奇希斯按周独立记异色，盖诺赛克特的四个卡带形�
   assert(read().every(f=>f.drive&&f.chroma===2));
   s.elite[read()[0].id]={cx:{caught:tuesday}};
   assert.equal(read().length,3);
+});
+
+test('动态培养从存档和剩余对手重算，剔除满练形态，不把同一异色战记两次',async()=>{
+  const s=sample([103,464,250,102,3,609,145]);
+  Object.assign(s.mons[0],{rank:5,level:100});
+  Object.assign(s.mons[2],{shiny:false,rank:3,level:100});
+  Object.assign(s.mons[4],{rank:5,level:100});
+  for (let i=1;i<=721;i++)s.dex[i]={caught:1,shiny:1};
+  const p=raids.read(s,{night:false,now:tuesday}), old=JSON.stringify(p);
+  const choices=revised.potential(p);
+  assert(!choices.some(c=>c.id===103||c.id===3));
+  assert(choices.some(c=>c.id===70031 && c.from===4 && c.need===0 && c.waiting));
+  const withStone=revised.potential({...p,wallet:{...p.wallet,'s.venusaurite':1}});
+  assert(withStone.some(c=>c.id===70031&&!c.waiting&&c.from===4));
+  assert(choices.some(c=>c.id===250 && !c.sh && c.from===2 && c.need===9));
+  assert(choices.some(c=>c.id===589 && c.from<0 && c.sh));
+  const tasks=raids.remaining(p).filter(f=>f.id===145&&(f.t===1||f.chroma));
+  const rows=await raids.scan(p,tasks), updates=[];
+  assert.equal(rows[0].before.n,1280);
+  assert.equal(rows[1].before.n,640);
+  assert.equal(rows[1].before,rows[2].before);
+  assert(rows.every(row=>row.before.win>=row.current.win&&raids.valid(row.f,row.before.team)));
+  const picks=await raids.prioritize(p,rows,choices,x=>updates.push(x));
+  assert.equal(updates.at(-1).n,2);
+  assert(picks.length>0);
+  for(const pick of picks) {
+    assert(pick.gains.length>0);
+    assert(pick.gains.filter(g=>g.key.includes('cx')).length<=1);
+    for(const g of pick.gains) {
+      const row=rows.find(x=>x.f.key===g.key);
+      assert(row);
+      assert.equal(g.base,row.before.win);
+      assert(g.gain>=.06&&g.extra>=.03);
+      const recruit={...p.mons[pick.from],id:pick.id,sh:pick.sh,u:pick.from<0?p.mons.length+pick.id:pick.from,
+        r:5,lv:100,side:row.f.side};
+      const team=g.team.map(u=>u<0?recruit:p.mons[u]);
+      assert(raids.valid(row.f,team));
+      assert.equal(g.win,raids.sim(p,row.f,team,row.before.n,750000).win);
+    }
+  }
+  assert.equal((await raids.prioritize(p,[],choices)).length,0);
+  assert.equal(JSON.stringify(p),old);
 });
 
 test('新版全图鉴以 72 项异色挑战计权，周团战分阶换人和卡带复算与参考表一致',()=>{
