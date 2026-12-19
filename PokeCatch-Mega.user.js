@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.27.0
+// @version      1.27.1
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.27.0';
+  const VERSION = '1.27.1';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -4624,9 +4624,9 @@
         p.mons.map((m) => [m.id, m.sh, m.side, m.r, m.lv, m.cap]),
       ]);
     }
-    function roadRefresh() {
+    function roadRefresh(current) {
       try {
-        const { owner, data, key } = snapshot();
+        const { owner, data, key } = current || snapshot();
         if (owner !== who) {
           resetRoad();
           update();
@@ -4914,7 +4914,9 @@
       return '待收集';
     }
     function rdSummary(s) {
-      const badge = rdStatus(s);
+      const badge = s.shiny?.id === s.id && s.shiny.r === 5 && !s.done
+        ? '<span role="img" aria-label="异色">✦</span>Ⅴ阶 ' + s.shiny.lv + '级'
+        : rdStatus(s);
       return '<span class="rd-badge ' + (s.shiny ? 'ok' : s.locked ? 'warm' : '') + '">' + badge + '</span>';
     }
     function rdPossession(s) {
@@ -5311,6 +5313,23 @@
         )
       );
     }
+    function rdGoals(rows) {
+      // 按原始培养顺序分组，再隐藏完成项，避免把替补提前到主力组。
+      const groups = [
+        ['主力培养顺序', '4 常规 · 1 传说 · 1 Mega', rows.slice(0, 6)],
+        ['核心替补', '按对手轮换', rows.slice(6, 8)],
+        ['专项替补', '卡关再投入', rows.slice(8)],
+      ];
+      let html = '', order = 0;
+      for (const [title, hint, group] of groups) {
+        const pending = group.filter((r) => !r.done);
+        if (!pending.length) continue;
+        const label = pending.length === group.length ? hint : '还剩 ' + pending.length + ' 只';
+        html += '<div class="rd-heading">' + title + ' <span>' + label + '</span></div>';
+        for (const row of pending) html += rdMember(row, order++);
+      }
+      return html;
+    }
     function rdPath() {
       const b = atlas.budget(road.count, road.p),
         t = atlas.summary(road.count),
@@ -5400,17 +5419,7 @@
         hero +
         overview +
         stats +
-        '<div class="rd-heading">主力培养顺序 <span>4 常规 · 1 传说 · 1 Mega</span></div>' +
-        b.rows
-          .map(
-            (s, i) =>
-              (i === 6
-                ? '<div class="rd-heading">核心替补 <span>按对手轮换</span></div>'
-                : i === 8
-                  ? '<div class="rd-heading">专项替补 <span>卡关再投入</span></div>'
-                  : '') + rdMember(s, i),
-          )
-          .join('') +
+        rdGoals(b.rows) +
         choices +
         note('优先异色，先完成常规进化再升阶。传说可先用普通版。双占位会同时用掉传说和 Mega 名额。') +
         button('rd-battle', '查看精英换人', 'ep-light')
@@ -6672,8 +6681,16 @@
       }
       if (road.open) {
         if (report && hereData.key !== sig) stale = true;
+        const changed = road.sig !== roadKey(hereData.data);
+        // 仅在当前培养组的完成名单改变时刷新，普通经验变化不打断阅读。
+        if (changed && road.tab === 'path' && atlas.book.slice(0, road.count).some(
+          (id) => atlas.inspect(id, road.p).done !== atlas.inspect(id, hereData.data).done
+        )) {
+          if (roadRefresh(hereData)) paint(true);
+          return;
+        }
         const hint = root.querySelector('[data-road-fresh]');
-        if (hint) hint.hidden = road.sig === roadKey(hereData.data);
+        if (hint) hint.hidden = !changed;
         return;
       }
       if (report && hereData.key !== sig && !stale) {

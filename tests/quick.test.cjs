@@ -1,4 +1,4 @@
-// 单关模式的 UI 回归测试。模拟用户脚本入口和浏览器不支持 Worker 时的本机计算。
+// 单关与全图鉴的 UI 回归测试。模拟用户脚本入口和浏览器不支持 Worker 时的本机计算。
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
@@ -21,8 +21,75 @@ function open(scope,dayfile) {
     "sr={querySelector:()=>root};bodyEl={};VIEW.page='elite';CFG.hud=true;Elite.sync();return Elite;})();",context);
   const click=k=>handlers.click({target:{closest:()=>({dataset:{ep:k}})}});
   const select=value=>handlers.change({target:{hasAttribute:k=>k==='data-opponent',value,dataset:{}}});
-  return {html:()=>root.innerHTML,click,select,save,writes,refresh:()=>controller.sync(true)};
+  const size=n=>handlers.change({target:{hasAttribute:()=>false,dataset:{road:'count'},value:String(n)}});
+  return {html:()=>root.innerHTML,click,select,size,save,writes,refresh:()=>controller.sync(true)};
 }
+const goals=app=>Array.from(app.html().matchAll(/data-goal="(\d+)"/g),m=>Number(m[1]));
+const orders=app=>Array.from(app.html().matchAll(/class="ep-order">(\d+)</g),m=>Number(m[1]));
+test('培养顺序只隐藏已练满的异色目标，前身、普通版和未满级的Ⅴ阶仍保留',()=>{
+  const app=open('all',{});
+  const s=app.save;
+  const mon=id=>s.mons.find(m=>m.id===id);
+  mon(103).shiny=true;
+  Object.assign(mon(72481),{id:248,shiny:true});
+  Object.assign(mon(464),{shiny:true,level:99});
+  Object.assign(mon(589),{shiny:true,rank:4});
+  mon(64602).shiny=true;
+  const before=JSON.stringify(s);
+  app.click('atlas');
+  assert.deepEqual(goals(app),[72481,250,464,589,609,70031]);
+  assert.deepEqual(orders(app),[1,2,3,4,5,6]);
+  assert.match(app.html(),/aria-label="异色">✦<\/span>Ⅴ阶 99级/);
+  assert.match(app.html(),/练满 2 只/);
+  assert.match(app.html(),/升满缺 50 颗/);
+  assert.match(app.html(),/主力培养顺序.*data-goal="609".*核心替补.*data-goal="70031"/s);
+  assert.doesNotMatch(app.html(),/专项替补/);
+  assert.equal(JSON.stringify(s),before);
+  assert.deepEqual(app.writes,[]);
+});
+test('整组完成后移除空标题，培养规模和六人参考队仍包含已完成成员',()=>{
+  const app=open('all',{});
+  app.click('atlas');
+  const ids=goals(app);
+  assert.equal(ids.length,8);
+  app.save.mons=ids.map((id,i)=>({uid:'m'+i,id,shiny:true,level:100,rank:5,reg:'kanto'}));
+  app.click('rd-refresh');
+  assert.deepEqual(goals(app),[]);
+  assert.doesNotMatch(app.html(),/class="rd-heading"/);
+  assert.match(app.html(),/本组已练满/);
+  assert.match(app.html(),/练满 8 只/);
+  app.size(14);
+  assert.deepEqual(goals(app),[697,437,445,55501,382,435]);
+  assert.deepEqual(orders(app),[1,2,3,4,5,6]);
+  assert.doesNotMatch(app.html(),/主力培养顺序|核心替补/);
+  assert.match(app.html(),/专项替补/);
+  app.size(6);
+  assert.match(app.html(),/练满 6 只/);
+  app.click('rd-battle');
+  assert.equal((app.html().match(/已练满/g)||[]).length,6);
+  app.save.mons[0].level=99;
+  app.click('rd-path');
+  app.click('rd-refresh');
+  assert.deepEqual(goals(app),[103]);
+  assert.match(app.html(),/主力培养顺序/);
+});
+test('培养路线打开时跟随存档更新，进度相同但练满的成员变了也能识别',()=>{
+  const app=open('all',{});
+  const first=app.save.mons.find(m=>m.id===103);
+  const next=app.save.mons.find(m=>m.id===464);
+  first.shiny=next.shiny=true;
+  first.level=next.level=99;
+  app.click('atlas');
+  assert.equal(goals(app).length,8);
+  first.level=100;
+  app.refresh();
+  assert.deepEqual(goals(app),[72481,250,464,589,609,64602,70031]);
+  first.level=99;
+  next.level=100;
+  app.refresh();
+  assert.deepEqual(goals(app),[103,72481,250,589,609,64602,70031]);
+  assert.deepEqual(app.writes,[]);
+});
 test('正式预告单独显示，持有本体才能试算。周次失效时不沿用上周首领',()=>{
   const file={v:1,day:'2026-12-18',mega:{week:'2026-12-15',boss:73821},megaNext:{week:'2026-12-22',boss:73801}};
   const app=open('all',file);
