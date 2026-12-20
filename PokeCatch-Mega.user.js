@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.28.0
+// @version      1.28.1
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.28.0';
+  const VERSION = '1.28.1';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -30,7 +30,8 @@
     '/bundle/app.c278bcb03f.js': 'v0.6.26',
     '/bundle/app.2c1dc664ea.js': 'v0.6.27',
     '/bundle/app.1c6ca6eb54.js': 'v0.6.281',
-    '/bundle/app.89a670ab8f.js': 'v0.6.281'
+    '/bundle/app.89a670ab8f.js': 'v0.6.281',
+    '/bundle/app.3e8639af06.js': 'v0.6.29'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -377,7 +378,8 @@
   const BUILD_26='/bundle/app.c278bcb03f.js';
   const BUILD_27='/bundle/app.2c1dc664ea.js';
   const BUILD_281='/bundle/app.1c6ca6eb54.js';
-  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js'];
+  const BUILD_29='/bundle/app.3e8639af06.js';
+  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29];
   const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
   const RAID_CORE={
     adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12','86ad0c89849caa676bbc7892'],
@@ -431,7 +433,7 @@
       default: return s;
     }
   }
-  // 已核对至 0.6.281。只对原始指纹不匹配的片段做第二次比对。
+  // 已核对至 0.6.29。只对原始指纹不匹配的片段做第二次比对。
   const ELITE_SHAPES={
     world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173','600a400f714439c4dff8d6b0'],
     game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e','48ff2f5dce0f280df493e2c3'],
@@ -608,6 +610,12 @@
     // 离线联盟循环改为从当前对手重试。只认可核对过的完整模块，保留战斗与掉落校验。
     adventure:[RULE_DIGESTS_26.adventure[0],'a9f35471345cda2f1955ed27']
   };
+  const RULE_DIGESTS_29={
+    // tastesOpen 的压缩变量不再与 S 同名。联盟训练家按 lpay 单独记录首次奖金。
+    // 保留完整规则比对，不能跳过联盟战斗或根据版本号放行。
+    game:[RULE_DIGESTS_26.game[0],'c2877ec6e2551e189af3731f'],
+    adventure:[RULE_DIGESTS_26.adventure[0],'efeb0a16de549ccb1a7e9e12']
+  };
   const RULE_DIGESTS_252={
     game:['37e3a2129b0a8dff47203a6c','a38abdb24cc91b5bc3192c54'],
     forms:['ca472cb769e5c49b380fa20f','338d39a4d9745075429e756e'],
@@ -617,7 +625,8 @@
     gems:[PITY_252.gems,'78e808719d24f17584d4efd0']
   };
   async function matchRule(key,raw,text,encoder,modernZones){
-    const pairs=[RULE_DIGESTS[key],RULE_DIGESTS_252[key],RULE_DIGESTS_26[key],RULE_DIGESTS_27[key],RULE_DIGESTS_281[key]].filter(Boolean);
+    const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29]
+      .map(profile=>profile[key]).filter(Boolean);
     if(key==='zones'&&modernZones)pairs.reverse();
     if(!pairs.length||!raw||pairs.some(pair=>raw===pair[0]))return raw;
     const relevant=ruleText(key,text);
