@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.28.1
+// @version      1.28.2
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.28.1';
+  const VERSION = '1.28.2';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -31,7 +31,8 @@
     '/bundle/app.2c1dc664ea.js': 'v0.6.27',
     '/bundle/app.1c6ca6eb54.js': 'v0.6.281',
     '/bundle/app.89a670ab8f.js': 'v0.6.281',
-    '/bundle/app.3e8639af06.js': 'v0.6.29'
+    '/bundle/app.3e8639af06.js': 'v0.6.29',
+    '/bundle/app.34dfb8a4eb.js': 'v0.6.292'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -245,7 +246,8 @@
       "e56a6afc435dc1cdff6a7012"
     ],
     "exp": [
-      "d082d816a3dcbcd2835b9f05"
+      "d082d816a3dcbcd2835b9f05",
+      "49f58116bcfd15acf2229c11"
     ],
     "combat": [
       "e5bfa06f699371f496d02fc2"
@@ -379,15 +381,18 @@
   const BUILD_27='/bundle/app.2c1dc664ea.js';
   const BUILD_281='/bundle/app.1c6ca6eb54.js';
   const BUILD_29='/bundle/app.3e8639af06.js';
-  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29];
+  const BUILD_292='/bundle/app.34dfb8a4eb.js';
+  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29,BUILD_292];
   const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
+  const DIRECT_CHROMA={adventure:'17d27b0eece9e98caefee88e',zones:'12f2a812717acb900601793d'};
   const RAID_CORE={
-    adventure:['141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12','86ad0c89849caa676bbc7892'],
+    adventure:[DIRECT_CHROMA.adventure,'141d4c5edf8ceb8591b62dc5','bb468b0159642d66d3db5fc4','4a13caf8d07d23cb520fde12','86ad0c89849caa676bbc7892'],
     forms:['5b92aa8055b7fa1f77f2e820','34f4db9777639c23d304a0e9','ca472cb769e5c49b380fa20f','14853eb1334642019fbbf775'],
     rank:['9d1c3a6cdca9e9ac5b9a9dfa'],boss:['21c73a2dbbae39939d1f6d9c'],
     clock:['a3a6da9785d22944e7528733','dd437701a2c9022498688440']
   };
   const WEEKLY_RULES=[
+    {game:'94c35a53d288f65af62f400e',world:'0d716b0d7e451484a10c14ab',zones:DIRECT_CHROMA.zones,megaRaid:'31d5194eb789ccd6da34be6a'},
     {game:'94c35a53d288f65af62f400e',world:'0d716b0d7e451484a10c14ab',zones:'adcbcf1388a3cfc2effce97f',megaRaid:'31d5194eb789ccd6da34be6a'},
     {game:'93882602ea9f7b3422077c80',world:'40fc69a7802c99007743c2bb',zones:'41ef81796758b8f957d1889e',megaRaid:'6c1f4f15b113c6627c10dbad'},
     {game:'93882602ea9f7b3422077c80',world:'bf1e907a63f716e87af8f391',zones:'7d8e28b584b90628ee0c2459',megaRaid:'7ab2a6900fc7df5b557e95dd'},
@@ -401,7 +406,7 @@
     const config=learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
     return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
-      learn252,spotConfig:learn252?SPOT_252:SPOT_246,wildConfig:learn252?WILD_252:null,geodeConfig:learn252?GEODE_252:null}];
+      learn252,directChroma:path===BUILD_292,spotConfig:learn252?SPOT_252:SPOT_246,wildConfig:learn252?WILD_252:null,geodeConfig:learn252?GEODE_252:null}];
   }));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
   let pendingClient = null;
@@ -433,7 +438,7 @@
       default: return s;
     }
   }
-  // 已核对至 0.6.29。只对原始指纹不匹配的片段做第二次比对。
+  // 已核对至 0.6.292。只对原始指纹不匹配的片段做第二次比对。
   const ELITE_SHAPES={
     world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173','600a400f714439c4dff8d6b0'],
     game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e','48ff2f5dce0f280df493e2c3'],
@@ -462,6 +467,12 @@
       }catch{}
     }
     // 只放宽已验证版本的同义改动。对周团战单独检查名单和解锁规则。
+    // 解锁条件和实际胜利结算必须同时支持异色首胜投球。
+    const directChroma=hashes.zones===DIRECT_CHROMA.zones;
+    if(directChroma!==(hashes.adventure===DIRECT_CHROMA.adventure)){
+      checked.delete('zones');
+      bad.add('zones');
+    }
     const modern=['world','game','zones','forms','rank','boss','clock','adventure'].every(k=>checked.has(k));
     const weekly=modern&&checked.has('megaRaid')&&WEEKLY_RULES.some(w=>
       hashes.megaRaid===w.megaRaid && (w.zones===hashes.zones||
@@ -470,7 +481,7 @@
     // 保留每项的独立结论，配队规则改变时已核对的天气和路段仍能使用。
     for(const k of checked)if(k!=='megaRaid'||weekly)bad.delete(k);
     if(modern&&!weekly)bad.add('megaRaid');
-    return {modern,elite,weekly};
+    return {modern,elite,weekly,directChroma:modern&&directChroma};
   }
   // 价格仅用于培养成本折算。只接受五档正整数价格，拒绝表达式、重复字段和异常范围。
   function gemPriceTable(text){
@@ -616,6 +627,12 @@
     game:[RULE_DIGESTS_26.game[0],'c2877ec6e2551e189af3731f'],
     adventure:[RULE_DIGESTS_26.adventure[0],'efeb0a16de549ccb1a7e9e12']
   };
+  const RULE_DIGESTS_292={
+    // 重复捕获经验调整不影响战斗属性。新异色阶段独立识别，不能归入旧版。
+    game:[RULE_DIGESTS_26.game[0],'79c44767e83a39136487984b'],
+    adventure:[DIRECT_CHROMA.adventure,'35499fe6d7b90edb786f1e10'],
+    zones:[DIRECT_CHROMA.zones,'dfee273f06d17ac039a304e2']
+  };
   const RULE_DIGESTS_252={
     game:['37e3a2129b0a8dff47203a6c','a38abdb24cc91b5bc3192c54'],
     forms:['ca472cb769e5c49b380fa20f','338d39a4d9745075429e756e'],
@@ -625,7 +642,7 @@
     gems:[PITY_252.gems,'78e808719d24f17584d4efd0']
   };
   async function matchRule(key,raw,text,encoder,modernZones){
-    const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29]
+    const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29,RULE_DIGESTS_292]
       .map(profile=>profile[key]).filter(Boolean);
     if(key==='zones'&&modernZones)pairs.reverse();
     if(!pairs.length||!raw||pairs.some(pair=>raw===pair[0]))return raw;
@@ -658,7 +675,7 @@
         if (!hashes[name] || !CHECKSUMS[name].includes(hashes[name])) bad.add(name);
       } catch { bad.add(name); }
     }
-    const {modern,elite,weekly}=await verifyElite(parts,hashes,bad,encoder);
+    const {modern,elite,weekly,directChroma=false}=await verifyElite(parts,hashes,bad,encoder);
     const updatedMoves=k=>[RULE_DIGESTS_252,RULE_DIGESTS_26].some(v=>hashes[k]===v[k][0]);
     const learn252=updatedMoves('game');
     const sameLearn=learn252===updatedMoves('forms');
@@ -668,7 +685,7 @@
       RAID_CORE.forms.includes(hashes.forms) && hashes.daily==='e11e8714b34494c16c7d9365';
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
     const gemPrices=matched.includes('rank')?gemPriceTable(parts.rank):undefined;
-    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite:elite&&sameLearn,learn252,weekly,matched,gemPrices,
+    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite:elite&&sameLearn,learn252,directChroma,weekly,matched,gemPrices,
       changed:[...bad].filter(k=>!(route246&&k==='daily') && !(support.pity&&(
         Object.hasOwn(PITY_RULES,k)&&[PITY_RULES[k],PITY_252[k]].includes(hashes[k]) || k==='raidConfig'&&support.config)))};
   }
@@ -2683,7 +2700,7 @@
         const cx = o.progress;
         const chroma =
           tag === 'zone' && best === 5 && D.chroma?.knobs[o.foe] && !cx?.caught
-            ? o.mega || o.drive || cx?.won
+            ? D.directChroma || o.mega || o.drive || cx?.won
               ? 2
               : 1
             : 0;
@@ -2815,7 +2832,7 @@
         if (f.mcap) add(1, 0, true);
         if (!f.chroma) for (let t = f.mcap ? 1 : f.t; t <= 5; t++) add(t);
         if (f.tag !== 'zone' || !D.chroma?.knobs[f.foe] || f.cxDone === 2) continue;
-        if (!f.mega && !f.drive && f.chroma !== 2 && !f.cxDone) add(5, 1);
+        if (!D.directChroma && !f.mega && !f.drive && f.chroma !== 2 && !f.cxDone) add(5, 1);
         add(5, 2);
       }
       return stages;
@@ -3979,7 +3996,8 @@
       if (opt.scope !== 'regular' && D.chroma)
         for (const f of p.targets) {
           if (f.tag !== 'zone' || f.t !== 5 || f.chroma || !D.chroma.knobs[f.foe]) continue;
-          const chroma = f.mega ? 2 : 1;
+          if (f.cxDone === 2) continue;
+          const chroma = D.directChroma || f.mega || f.drive || f.cxDone ? 2 : 1;
           forecast.push({ ...f, chroma, parent: f.key, key: 'zone:' + f.id + '/cx' + chroma });
         }
       return [...p.targets, ...forecast];
@@ -5134,7 +5152,11 @@
         }
         return;
       }
-      if (key === 'count') road.count = Number(el.value);
+      if (key === 'count') {
+        // change 可能先于异步 toggle 到达，重绘前读取面板的实际展开状态。
+        road.reference = el.closest('[data-reference]')?.open ?? road.reference;
+        road.count = Number(el.value);
+      }
       if (['profile', 'foe', 'period', 'boss'].includes(key)) road[key] = el.value;
       paint();
       root.querySelector('[data-road="' + key + '"]')?.focus({ preventScroll: true });
@@ -5790,7 +5812,8 @@
           note('没有可用队员，请检查地区限制和队伍。','warm')) +
         (other ? more('原队 · '+pct(current.win),quickTeam(current.team)) :
           note(current.n ? '原队就是这套阵容。' : '原队不可用，未计原队胜率。')) +
-        (f.chroma === 2 || f.mcap ? note('这里只计算击败首领的概率，捕获另算。') : '') +
+        (f.chroma === 2 && db.directChroma ? note('首次击败异色首领就能投球。显示的是战斗胜率，每胜一场有 '+pct(db.chroma.catch)+' 机会捕获。') :
+          f.chroma === 2 || f.mcap ? note('这里只计算击败首领的概率，捕获另算。') : '') +
         (f.tag === 'league' ? note('胜率按从头打完整个联盟计算。') : '') +
         (!f.now ? note('后续预演，按目前练度单独计算。') : '') + '</div>';
     }
@@ -5882,7 +5905,7 @@
         (rows.length ? rows.slice(0,road.showAll?rows.length:8).map(growthRow).join('') : note('这一组暂无明显提升。'))+
         (rows.length > 8 ? button('board-more',road.showAll?'收起':'再看 '+(rows.length-8)+' 只','ep-quiet ep-back') : '')+
         more('怎么算的',note('用当前图鉴加成，逐只预演到 100 级Ⅴ阶。先筛选对局合适的候选，再复算换人前后的胜率。单项收益不能相加。')+
-          note('只看推荐队胜率低于 95% 的未通关对局。每组内当前关权重是后续的两倍，已覆盖的提升扣除后再排下一只。相同难度的首胜和捕获只算一次。')+
+          note('只看推荐队胜率低于 95% 的未通关对局。每组内当前关权重是后续的两倍，已覆盖的提升扣除后再排下一只。'+(db.directChroma?'':'相同难度的首胜和捕获只算一次。'))+
           note('先独立复算 384 场，入围后按原关卡场次复测。提升至少 6 个百分点才计入。宝石需求越少，优先级略高。待补齐包括缺异色、道具或同队成员。'));
     }
     function refreshGrowth() {
@@ -6056,8 +6079,8 @@
         throw Error(
           c.mode === 'checked' && clientFor(b).elite ? '队伍或图鉴数据不完整，已暂停试算' : checkMessage(c, 'elite'),
         );
-      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || priceSource!==c.gemPrices) {
-        db = eliteRules(c.modern,c.learn252);
+      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || !!db.directChroma!==!!c.directChroma || priceSource!==c.gemPrices) {
+        db = eliteRules(c.modern,c.learn252,c.directChroma);
         priceSource=c.gemPrices;
         if(priceSource)db.gemPrices=priceSource.slice();
         engine = createPlanner(db);
@@ -7204,7 +7227,7 @@
         lastCheck = checkKey;
         root = here;
         if (!db) {
-          db = eliteRules(status.modern,status.learn252);
+          db = eliteRules(status.modern,status.learn252,status.directChroma);
           engine = createPlanner(db);
           const stored = get(prefKey) || {};
           settings = { ...defaults, ...stored };
@@ -11970,11 +11993,11 @@
     67103:[[1,1],[5,3],[10,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
     67104:[[1,1],[5,3],[10,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
   };
-  function eliteRules(modern,learn252=false) {
+  function eliteRules(modern,learn252=false,directChroma=false) {
     const d=readEliteData();
     if (!modern) return d;
     const update={"mon":{"name":"阿尔宙斯 (妖精)","types":["fairy"],"stats":[120,120,120,120,120,120],"lg":true,"sp":493,"root":493,"reg":"sinnoh","rank":["fairy:3"],"moves":[[1,257],[15,215],[19,101],[23,93],[28,158],[33,213],[50,443],[70,295],[90,682]]},"move":{"type":"fairy","phys":false,"p":100,"acc":0.890909090909091},"drives":[{"id":64901,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64902,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64903,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64904,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]}]};
-    d.modern=true; d.mons[49317]=update.mon;
+    d.modern=true; d.directChroma=directChroma; d.mons[49317]=update.mon;
     if(learn252){
       d.learn252=true;
       for(const [id,moves] of Object.entries(FORM_MOVES_252))d.mons[id].moves=moves;

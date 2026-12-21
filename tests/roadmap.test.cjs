@@ -276,6 +276,22 @@ const {db: modern, sim: raids, guide: revised} = vm.runInNewContext(
   '({db,sim,guide:createRoadmap(db,readRoadData(),sim)})', {}, {timeout:5000}
 );
 const tuesday = Date.parse('2026-12-15T04:00Z');
+test('v0.6.292 普通Ⅴ阶后直接异色捕获，未捕获保留投球进度，规划不再多算首胜',()=>{
+  const direct=vm.runInNewContext(model+tables+'\ncreatePlanner(eliteRules(true,true,true))',{}, {timeout:5000});
+  const s=sample([144,145,146,150]);
+  for(const m of s.mons)s.dex[m.id]={caught:1};
+  s.elite={144:{r:{t:4}},145:{r:{t:5}},146:{r:{t:5},cx:{won:1,tries:7}},
+    150:{r:{t:5},cx:{caught:1}}};
+  const p=direct.read(s,{now:tuesday,night:false}), rows=direct.remaining(p);
+  const stages=id=>Array.from(rows.filter(f=>f.id===id),f=>f.key);
+  assert.deepEqual(stages(144),['zone:144/5','zone:144/cx2']);
+  assert.equal(rows.find(f=>f.key==='zone:144/cx2').parent,'zone:144/5');
+  assert.deepEqual(stages(145),['zone:145/cx2']);
+  assert.equal(p.targets.find(f=>f.id===145).key,'zone:145/cx2');
+  assert.equal(rows.find(f=>f.id===146).attempts,7);
+  assert.deepEqual(stages(150),[]);
+  assert.equal(direct.agenda(p,{mode:'long'}).find(f=>f.parent==='zone:144/5').key,'zone:144/cx2');
+});
 test('未通关列表逐阶展开，按当前进度过滤，区分异色首胜、捕获和联盟',()=>{
   const s=sample([144,145,146,150,250]);
   for(const m of s.mons)s.dex[m.id]={caught:1};

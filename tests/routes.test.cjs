@@ -149,10 +149,12 @@ test('徽章图和奖励名称不影响试算，章节数值和伤害变化仍�
   assert.equal(api.eliteShape('boss',boss),api.eliteShape('boss',boss.replace('frame','gem')));
   assert.notEqual(api.eliteShape('boss',boss),api.eliteShape('boss',boss.replace('.1','.2')));
 });
-test('v0.6.26 到 v0.6.29 的预置条目启用预测和精英，沿用新版保底与招式',()=>{
-  for(const p of ['/bundle/app.c278bcb03f.js','/bundle/app.2c1dc664ea.js','/bundle/app.1c6ca6eb54.js','/bundle/app.89a670ab8f.js','/bundle/app.3e8639af06.js']){
+test('v0.6.26 到 v0.6.292 的预置条目启用预测和精英，按版本区分异色阶段',()=>{
+  const latest='/bundle/app.34dfb8a4eb.js';
+  for(const p of ['/bundle/app.c278bcb03f.js','/bundle/app.2c1dc664ea.js','/bundle/app.1c6ca6eb54.js','/bundle/app.89a670ab8f.js','/bundle/app.3e8639af06.js',latest]){
     const c=api.clientFor(p);
     assert.equal(c.mode,'known',p);
+    assert.equal(!!c.directChroma,p===latest,p);
     assert.notEqual(c.weekly,false,p);
     assert(c.prediction&&c.pity&&c.geodes&&c.modern&&c.elite&&c.learn252&&c.ch&&c.wild&&c.spot&&c.config.inclusive,p);
     assert.equal(c.config.shinyFrom,10,p);
@@ -173,6 +175,8 @@ test('周团战独立校验，缺少战斗算法或改动通用属性仍暂停�
   }
   const c=await trial({megaRaid:'changed'});
   assert(c.elite&&!c.weekly);
+  assert.equal((await trial({zones:'12f2a812717acb900601793d'})).elite,false);
+  assert.equal((await trial({adventure:'17d27b0eece9e98caefee88e'})).elite,false);
   for(const k of ['damage','levels','rank','adventure','boss','zones','slots','clock','forms']){
     assert.equal((await trial({[k]:undefined})).elite,false,k);
   }

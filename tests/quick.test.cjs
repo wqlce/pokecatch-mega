@@ -23,7 +23,8 @@ function open(scope,dayfile,runBoard=false) {
     "sr={querySelector:()=>root};bodyEl={};VIEW.page='elite';CFG.hud=true;Elite.sync();return Elite;})();",context);
   const click=k=>handlers.click({target:{closest:()=>({dataset:{ep:k}})}});
   const select=value=>handlers.change({target:{hasAttribute:k=>k==='data-opponent',value,dataset:{}}});
-  const size=n=>handlers.change({target:{hasAttribute:()=>false,dataset:{road:'count'},value:String(n)}});
+  const size=n=>handlers.change({target:{hasAttribute:()=>false,dataset:{road:'count'},value:String(n),
+    closest:selector=>selector==='[data-reference]'?{open:true}:null}});
   return {html:()=>root.innerHTML,status,click,select,size,save,writes,refresh:()=>controller.sync(true)};
 }
 const goals=app=>Array.from(app.html().matchAll(/data-goal="(\d+)"/g),m=>Number(m[1]));
@@ -164,6 +165,9 @@ test('未通关按全部对局展开，忽略原资源规划筛选，已过关�
   app.click('atlas');
   assert.match(app.html(),/按剩余关卡培养/);
   assert.match(app.html(),/data-reference><summary>原培养路线 · 固定参考/);
+  // 展开后立即切换人数，浏览器的 toggle 事件可能还在队列里。
+  app.size(14);
+  assert.match(app.html(),/data-reference open><summary>原培养路线/);
 });
 test('无 Worker 也能暂停、继续、显示阵容，通关后不会留下已完成的旧结果',async()=>{
   const app=open('regular',{},true);
