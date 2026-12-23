@@ -276,6 +276,32 @@ const {db: modern, sim: raids, guide: revised} = vm.runInNewContext(
   '({db,sim,guide:createRoadmap(db,readRoadData(),sim)})', {}, {timeout:5000}
 );
 const tuesday = Date.parse('2026-12-15T04:00Z');
+test('v0.6.312 少人怒气加速，满编不变，电系首领免疫麻痹',()=>{
+  const s=sample([103,589,464,609,248,437,145,250]);
+  for(const m of s.mons) {
+    Object.assign(m,{level:100,rank:3});
+    s.dex[m.id]={caught:1,shiny:1};
+  }
+  s.elite={145:{r:{t:2}},250:{r:{t:2}}};
+  const run=(latest,foe,count,paralyze=false)=>{
+    const data=vm.runInNewContext(model+tables+'\neliteRules(true,true,true,'+latest+')');
+    // 只改变我方招式的附加效果，比较同一随机序列下的战斗结果。
+    for(const m of data.moves)if(m){m.fx=null;m.chance=0;}
+    for(const m of s.mons.slice(0,count)){
+      const idx=data.moves.push({type:'normal',p:90,phys:true,acc:1,fx:paralyze?'paralysis':null,chance:1})-1;
+      data.mons[m.id].moves=[[1,idx]];
+    }
+    const engine=createPlanner(data),p=engine.read(s,{night:false,now:tuesday});
+    const f=p.targets.find(x=>x.id===foe);
+    const result=engine.sim(p,f,p.mons.slice(0,count),24);
+    assert.equal(result.n,24);
+    return [result.win,result.progress,result.actions];
+  };
+  assert.deepEqual(run(true,250,6),run(false,250,6));
+  assert.notDeepEqual(run(true,250,3),run(false,250,3));
+  assert.deepEqual(run(true,145,6,true),run(true,145,6));
+  assert.notDeepEqual(run(false,145,6,true),run(false,145,6));
+});
 test('v0.6.292 普通Ⅴ阶后直接异色捕获，未捕获保留投球进度，规划不再多算首胜',()=>{
   const direct=vm.runInNewContext(model+tables+'\ncreatePlanner(eliteRules(true,true,true))',{}, {timeout:5000});
   const s=sample([144,145,146,150]);

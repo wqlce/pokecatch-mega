@@ -161,6 +161,27 @@ test('v0.6.26 到 v0.6.292 的预置条目启用预测和精英，按版本区�
     assert.deepEqual(Object.values(c.spotConfig),Object.values({rate:.01,gap:15,from:35,step:.005,inclusive:true}),p);
   }
 });
+test('v0.6.312 章节团战失败推进序号，不增加同色保底，旧版仍按胜场计',()=>{
+  const build='/bundle/app.9c5cbb99cb.js', old='/bundle/app.34dfb8a4eb.js';
+  const c=api.clientFor(build), s=save(), key='pidgeotite';
+  assert(c.ch&&c.geodes&&c.wild&&c.spot&&c.elite&&c.teamRage&&c.directChroma&&c.lossCounts);
+  assert(!api.clientFor(old).teamRage&&!api.clientFor(old).lossCounts);
+  s.mega.r={[key]:36};
+  s.mega.dry={[key]:{n:30,s:2}};
+  s.mega.g[key]=[1,0];
+  s.adv.zone={mch:key};
+  const row=path=>api.buildRows(s,path,null).ch.find(x=>x.key===key);
+  assert.match(row(old).status,/获胜才计数/);
+  const before=row(build);
+  assert.match(before.status,/战败/);
+  assert.match(before.s,/全胜/);
+  assert.match(before.hint,/同色未掉 2 场/);
+  s.mega.r[key]++;
+  const after=row(build);
+  assert.equal(after.cnt,37);
+  assert.match(after.hint,/同色未掉 2 场/);
+  assert.notEqual(after.s,before.s);
+});
 test('周团战独立校验，缺少战斗算法或改动通用属性仍暂停精英',async()=>{
   const base=Object.fromEntries(Object.entries(api.CHECKSUMS).map(([k,v])=>[k,v[0]]));
   async function trial(overrides,version=-1){
