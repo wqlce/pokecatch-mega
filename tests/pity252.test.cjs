@@ -12,6 +12,42 @@ const current='/bundle/app.4fd8e4e847.js',prev='/bundle/app.c76e4027d8.js';
 const save=()=>({trainer:{id:'unit',since:123},adv:{unlocked:101,badges:['Maître Kalos']},
   mons:[],team:[],mega:{g:{},s:{},n:{},q:{},r:{}},under:{opened:[0,0,0,0,9]}});
 
+test('v0.6.32 预置构建保留各来源保底、精英与团战战败计数',()=>{
+  const c=clientFor('/bundle/app.84d26a2ecc.js');
+  assert.equal(c.mode,'known');
+  assert(c.prediction&&c.ch&&c.wild&&c.spot&&c.geodes&&c.pity&&c.config.inclusive);
+  assert(c.modern&&c.elite&&c.teamRage&&c.directChroma&&c.lossCounts&&c.learn252);
+  assert.notEqual(c.weekly,false);
+  assert.equal(c.spotConfig.from,35);
+});
+
+test('喷火龙 X/Y 按未集齐的石头分摊掉率，集齐一颗后另一颗独享',()=>{
+  const s=save();
+  s.mega.nd={charizardite:99};
+  const row=k=>buildRows(s,current).wild.find(r=>r.key==='charizardite-'+k);
+  for(const k of ['x','y'])assert.match(row(k).hint,/本石 0\.75%/);
+  s.mega.g['charizardite-x']=[1,0];
+  assert.match(row('y').hint,/本石 0\.75%/);
+  s.mega.s['charizardite-x']=[0,1];
+  assert.equal(row('x').hint,'');
+  assert.match(row('y').hint,/本石 1\.5%/);
+  s.mega.g['charizardite-y']=[1,0];
+  s.mega.s['charizardite-y']=[1,0];
+  assert.equal(row('y').hint,'');
+});
+
+test('至尊晶洞的单颗概率按剩余三颗、两颗、一颗变化',()=>{
+  const s=save();
+  s.under.stoneDry=9;
+  const row=k=>buildRows(s,current).other.find(r=>r.key===k);
+  assert.match(row('sablenite').hint,/本石 4\.1667%/);
+  s.mega.g.steelixite=s.mega.s.steelixite=[1,0];
+  assert.match(row('sablenite').hint,/本石 6\.25%/);
+  assert.doesNotMatch(row('steelixite').hint,/本石/);
+  s.mega.g.aerodactylite=s.mega.s.aerodactylite=[1,0];
+  assert.match(row('sablenite').hint,/本石 12\.5%/);
+});
+
 test('野外三档门槛、旧档迁移和 X/Y 共用计数',()=>{
   const s=save();
   s.mega.n={charizardite:99,venusaurite:98,houndoominite:74,tyranitarite:49};

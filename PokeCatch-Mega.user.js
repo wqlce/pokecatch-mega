@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.29.0
+// @version      1.29.1
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.29.0';
+  const VERSION = '1.29.1';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -33,7 +33,8 @@
     '/bundle/app.89a670ab8f.js': 'v0.6.281',
     '/bundle/app.3e8639af06.js': 'v0.6.29',
     '/bundle/app.34dfb8a4eb.js': 'v0.6.292',
-    '/bundle/app.9c5cbb99cb.js': 'v0.6.312'
+    '/bundle/app.9c5cbb99cb.js': 'v0.6.312',
+    '/bundle/app.84d26a2ecc.js': 'v0.6.32'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -393,8 +394,8 @@
   const BUILD_281='/bundle/app.1c6ca6eb54.js';
   const BUILD_29='/bundle/app.3e8639af06.js';
   const BUILD_292='/bundle/app.34dfb8a4eb.js';
-  const BUILD_312='/bundle/app.9c5cbb99cb.js';
-  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29,BUILD_292,BUILD_312];
+  const TEAM_RAGE_BUILDS=['/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
+  const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29,BUILD_292,...TEAM_RAGE_BUILDS];
   const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
   const DIRECT_CHROMA={adventure:'17d27b0eece9e98caefee88e',zones:'12f2a812717acb900601793d'};
   const RAID_CORE={
@@ -415,10 +416,11 @@
   const VERIFIED = Object.fromEntries(Object.entries(GAME_BUILDS).map(([path,label])=>{
     const modern=RAID_BUILDS.includes(path);
     const learn252=UPDATED_MOVES_BUILDS.includes(path);
+    const teamRage=TEAM_RAGE_BUILDS.includes(path);
     const config=learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
     return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
-      learn252,directChroma:path===BUILD_292||path===BUILD_312,teamRage:path===BUILD_312,lossCounts:path===BUILD_312,
+      learn252,directChroma:path===BUILD_292||teamRage,teamRage,lossCounts:teamRage,
       spotConfig:learn252?SPOT_252:SPOT_246,wildConfig:learn252?WILD_252:null,geodeConfig:learn252?GEODE_252:null}];
   }));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
@@ -451,7 +453,7 @@
       default: return s;
     }
   }
-  // 已核对至 0.6.312。只对原始指纹不匹配的片段做第二次比对。
+  // 已核对至 0.6.32。只对原始指纹不匹配的片段做第二次比对。
   const ELITE_SHAPES={
     world:['13c696cdc73f4698351958a1','f3120d3375b998c2f9a64173','600a400f714439c4dff8d6b0'],
     game:['7eab1c900ac5a362d4597c17','739631ce4c428fd40757cd0e','48ff2f5dce0f280df493e2c3'],
@@ -662,6 +664,13 @@
     zones:[DIRECT_CHROMA.zones,'3355873056483b9db9f70ac9'],
     megaRaid:['31d5194eb789ccd6da34be6a','96b69e1e654cbe9e179f417d']
   };
+  const RULE_DIGESTS_32={
+    // 地图 dropsHere 展示单颗掉率。保留抽取、保底及战斗结算的完整规则比对。
+    drops:[PITY_252.drops,'203461bdbea6df28d63fe917'],
+    game:[RULE_DIGESTS_26.game[0],'e19656e9f374c17a1f9b77d9'],
+    adventure:[RULES_312.adventure,'3721fee76620af394300f053'],
+    zones:[DIRECT_CHROMA.zones,'31fe92e1f296707b6c99773e']
+  };
   const RULE_DIGESTS_252={
     game:['37e3a2129b0a8dff47203a6c','a38abdb24cc91b5bc3192c54'],
     forms:['ca472cb769e5c49b380fa20f','338d39a4d9745075429e756e'],
@@ -671,7 +680,7 @@
     gems:[PITY_252.gems,'78e808719d24f17584d4efd0']
   };
   async function matchRule(key,raw,text,encoder,modernZones){
-    const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29,RULE_DIGESTS_292,RULE_DIGESTS_312]
+    const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29,RULE_DIGESTS_292,RULE_DIGESTS_312,RULE_DIGESTS_32]
       .map(profile=>profile[key]).filter(Boolean);
     if(key==='zones'&&modernZones)pairs.reverse();
     if(!pairs.length||!raw||pairs.some(pair=>raw===pair[0]))return raw;
@@ -1051,8 +1060,10 @@
   function poolRate(rate,misses,config) {
     return misses===null ? rate : boostedRate(rate,misses,config.from,config.step,config.inclusive);
   }
-  function poolHint(misses,config) {
-    return '下次判定 '+Number((poolRate(config.rate,misses,config)*100).toFixed(4))+'% · 连续未出 '+misses+' 次';
+  function poolHint(misses,config,remaining=0) {
+    const total=poolRate(config.rate,misses,config)*100;
+    const single=remaining>0?'本石 '+Number((total/remaining).toFixed(4))+'% · ':'';
+    return single+'下次判定 '+Number(total.toFixed(4))+'%'+(remaining?'（池内合计）':'')+' · 连续未出 '+misses+' 次';
   }
   function scanChapter(raid, attempts, sample, ordinary, rare, streak=null, config=RAID_246) {
     const result = {};
@@ -1131,13 +1142,14 @@
       return;
     }
     const hits=projectPool('gem','geode4',cnt,sample,pool,config?.rate??.1,misses,config);
+    const remaining=group.filter(r=>!r.ownN||!r.ownS).length;
     for(const row of group) {
       row.geode=true;
       if(config)row.src='至尊晶洞 · 基础掉率 '+Number((config.rate*100).toFixed(4))+'%';
       row.cnt=cnt;
       setForecast(row,hits[row.key]||{},'','other');
       row.line='普通 '+row.n+' · 闪光 '+row.s;
-      row.hint=(config?poolHint(misses,config)+' · ':'')+'已开 '+cnt+' 个至尊晶洞 · 三颗共用掉落池，已集齐的会移出。';
+      row.hint=(config&&!(row.ownN&&row.ownS)?poolHint(misses,config,remaining)+' · ':'')+'已开 '+cnt+' 个至尊晶洞 · 已集齐的石头移出掉落池。';
     }
   }
 
@@ -1320,6 +1332,7 @@
       const why = invalid(cnt,'野外有效战斗') || (!client.wild?'野外规则有变，暂停本项预测':'') ||
         (cfg&&misses===null?'野外保底计数异常':'');
       const forecast = why ? {} : scanWild(rule,cnt,sample,normal,shiny,misses,cfg);
+      const remaining=gems.length>1?gems.filter(([key])=>!normal[key]||!shiny[key]).length:0;
       const where = routeLocations(tag) || rule.at?.map(placeLabel).join(' / ') || '主线野外不限路段，仅击败目标家族计数';
       const wrongArea = route.name && rule.at && !rule.at.some(x => x === at || x === route.name);
       const tip = route.special ? '当前处于特殊玩法，请回主线野外' :
@@ -1327,7 +1340,7 @@
       return gems.map(([key,name]) => {
         const colors = flags(key);
         const status = colors.ownN && colors.ownS ? '' : tip;
-        const hint=!why&&cfg&&!(colors.ownN&&colors.ownS)?poolHint(misses,cfg)+(gems.length>1?' · X/Y 共享':''):'';
+        const hint=!why&&cfg&&!(colors.ownN&&colors.ownS)?poolHint(misses,cfg,remaining):'';
         return setForecast({key,name,tag,fam,when:CH_W[when],where,cnt,status,hint,...colors},
           forecast[key] || {},why,'wild');
       });
