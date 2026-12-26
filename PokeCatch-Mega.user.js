@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.29.1
+// @version      1.30.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.29.1';
+  const VERSION = '1.30.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -34,7 +34,8 @@
     '/bundle/app.3e8639af06.js': 'v0.6.29',
     '/bundle/app.34dfb8a4eb.js': 'v0.6.292',
     '/bundle/app.9c5cbb99cb.js': 'v0.6.312',
-    '/bundle/app.84d26a2ecc.js': 'v0.6.32'
+    '/bundle/app.84d26a2ecc.js': 'v0.6.32',
+    '/bundle/app.c66a5bfb29.js': 'v0.6.332'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -394,7 +395,8 @@
   const BUILD_281='/bundle/app.1c6ca6eb54.js';
   const BUILD_29='/bundle/app.3e8639af06.js';
   const BUILD_292='/bundle/app.34dfb8a4eb.js';
-  const TEAM_RAGE_BUILDS=['/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
+  const BUILD_332='/bundle/app.c66a5bfb29.js';
+  const TEAM_RAGE_BUILDS=[BUILD_332,'/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
   const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29,BUILD_292,...TEAM_RAGE_BUILDS];
   const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
   const DIRECT_CHROMA={adventure:'17d27b0eece9e98caefee88e',zones:'12f2a812717acb900601793d'};
@@ -417,10 +419,11 @@
     const modern=RAID_BUILDS.includes(path);
     const learn252=UPDATED_MOVES_BUILDS.includes(path);
     const teamRage=TEAM_RAGE_BUILDS.includes(path);
-    const config=learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
+    const rev332=path===BUILD_332;
+    const config=rev332?{...RAID_252,weatherRaids:true,hordes:true}:learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
     return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
-      learn252,directChroma:path===BUILD_292||teamRage,teamRage,lossCounts:teamRage,
+      rev332,hordes:rev332,learn252,directChroma:path===BUILD_292||teamRage,teamRage,lossCounts:teamRage,
       spotConfig:learn252?SPOT_252:SPOT_246,wildConfig:learn252?WILD_252:null,geodeConfig:learn252?GEODE_252:null}];
   }));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
@@ -679,14 +682,37 @@
     raids:[PITY_252.raids,'cd4757b05fc1d422ee7965d6'],
     gems:[PITY_252.gems,'78e808719d24f17584d4efd0']
   };
-  async function matchRule(key,raw,text,encoder,modernZones){
+  // 先识别整套新版规则，再复用相同的保底、计数与进度校验。
+  const RULE_DIGESTS_332={
+    weather:['bc22545322d210423e533662','3b402c3c2968ec4c11610226'],
+    clock:['dd437701a2c9022498688440','545ef46e44f2172bdef00b6f'],
+    drops:['62a7983229f45035190dce16','30dfd107e684a1d35b3624e3'],
+    raids:['41512acfde64b796971d6a7a','d65c22e103f98199ec8d563c'],
+    wildRoll:['6d5e0f66ba0a1efd5c69c86f','3215e725b0dad579eeb55d29'],
+    forms:['14853eb1334642019fbbf775','ff2114181da7f9624a9f14f2'],
+    world:['78cd1e01468bbf35cb4f6e39','9cb92d8a2ac49347ad8162b4'],
+    adventure:['031b4afc412755554a39d8aa','9f2998b6248cd83af7363082'],
+    moves:['b57b9c1e72b4f7e917fea6b8','10045132d421755e634e0c0a'],
+    status:['426fb8fab5e4494c653b408d','2634607a67e29931b53e3d16'],
+    rank:['9d1c3a6cdca9e9ac5b9a9dfa','044088f4bdeadcafeb529b20'],
+    accuracy:['d781d104da8dba60fae51697','71ca7a38d6e2084092e71eee'],
+    game:['94c35a53d288f65af62f400e','a486d448c1544537c2eb0f0c'],
+    gems:['b337d2aef6f2dfb35255f556','d3fc354d855119d6e37dfdc6'],
+    zones:['12f2a812717acb900601793d','ce654db748d7efd64f505810'],
+  };
+  async function matchRule(key,raw,text,encoder,modernZones,current){
     const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29,RULE_DIGESTS_292,RULE_DIGESTS_312,RULE_DIGESTS_32]
       .map(profile=>profile[key]).filter(Boolean);
     if(key==='zones'&&modernZones)pairs.reverse();
-    if(!pairs.length||!raw||pairs.some(pair=>raw===pair[0]))return raw;
+    if(!raw||(!pairs.length&&!RULE_DIGESTS_332[key])||pairs.some(pair=>raw===pair[0]))return raw;
     const relevant=ruleText(key,text);
     if(!relevant)return raw;
     const digest=(await checksum(encoder.encode(canonical(relevant)))).slice(0,24);
+    const update=RULE_DIGESTS_332[key];
+    if(update && digest===update[1]){
+      current.add(key);
+      return update[0];
+    }
     return pairs.find(pair=>digest===pair[1])?.[0]||raw;
   }
 
@@ -694,7 +720,7 @@
     if (!bytes.byteLength || bytes.byteLength>12582912 || !(await checksum(bytes)).startsWith(id))
       throw Error('构建文件不匹配');
     const code = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-    const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set(), hashes = {}, matched=[];
+    const parts = clientSections(code), encoder = new TextEncoder(), bad = new Set(), hashes = {}, matched=[], current=new Set();
     const spot=spotConfig(parts.drops);
     if(spot)parts.drops=spot.reference;
     const wild=wildPityConfig(parts.drops),geode=geodeConfig(parts.rank);
@@ -706,7 +732,7 @@
         hashes[name]=text && (await checksum(encoder.encode(canonical(text)))).slice(0,24);
         if(hashes[name] && !CHECKSUMS[name].includes(hashes[name])) {
           try {
-            const known=await matchRule(name,hashes[name],text,encoder,parts.megaRaid?.includes('.megaNext'));
+            const known=await matchRule(name,hashes[name],text,encoder,parts.megaRaid?.includes('.megaNext'),current);
             if(known!==hashes[name]){matched.push(name);hashes[name]=known;}
           } catch { /* 无法确定边界时，仍按原始指纹校验 */ }
         }
@@ -719,12 +745,24 @@
     const sameLearn=learn252===updatedMoves('forms');
     if(!sameLearn)bad.add('forms');
     const support=stoneSupport(parts,hashes,bad,spot?.values||SPOT_246,wild?.values,geode?.values);
+    const combat=['game','forms','adventure','moves','status','accuracy','zones','clock','weather'];
+    const rev332=combat.every(k=>current.has(k));
+    const mixed=!rev332&&combat.some(k=>current.has(k));
+    if(mixed)bad.add('combat');
+    const hordes=current.has('wildRoll');
+    if(hordes!==current.has('drops')){support.wild=false;bad.add('wildRoll')}
+    if(current.has('raids')){
+      if(!current.has('clock')||!current.has('weather')){support.ch=false;bad.add('raids')}
+      else if(support.config)support.config={...support.config,weatherRaids:true};
+    }else if(current.has('clock')||current.has('weather')){support.ch=false;bad.add('raids')}
+    if(support.config&&hordes)support.config={...support.config,hordes};
+    support.prediction=support.ch||support.wild||support.spot||support.geodes;
     const route246=(modern||WEEKLY_RULES.some(w=>hashes.world===w.world)) &&
       RAID_CORE.forms.includes(hashes.forms) && hashes.daily==='e11e8714b34494c16c7d9365';
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
     const gemPrices=matched.includes('rank')?gemPriceTable(parts.rank):undefined;
     if(support.ch&&support.lossCounts)bad.delete('raids');
-    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite:elite&&sameLearn,learn252,directChroma,teamRage,weekly,matched,gemPrices,
+    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite:elite&&sameLearn&&!mixed,rev332,hordes,learn252,directChroma,teamRage,weekly,matched,gemPrices,
       changed:[...bad].filter(k=>!(route246&&k==='daily') && !(support.pity&&(
         Object.hasOwn(PITY_RULES,k)&&[PITY_RULES[k],PITY_252[k]].includes(hashes[k]) || k==='raidConfig'&&support.config)))};
   }
@@ -1001,9 +1039,35 @@
     return streak % 2 === 1;
   }
 
-  function raidWindow(key, hour, chance=RAID_SLOT_CHANCE) {
-    for (var slot = hour; slot < hour + RAID_LOOKAHEAD; slot++) {
-      if (raidOpen(key, slot, chance)) return { open: slot === hour, start: slot * RAID_SLOT_MS, end: (slot + 1) * RAID_SLOT_MS };
+  // 雨雪取自自然天气，不能用团战覆盖后的天气反推，否则会循环触发。
+  const RAIN_SNOW_RAIDS={
+    slowbronite:[4,'rain',['rain','storm']],
+    glalitite:[38,'snow',['fog','rain','snow']],
+    sharpedonite:[39,'rain',['rain','sun','storm']]
+  };
+  function raidBase(key,slot,chance) {
+    if(raidOpen(key,slot,chance))return true;
+    const entry=RAIN_SNOW_RAIDS[key];
+    if(!entry)return false;
+    const [ch,wx,weather]=entry;
+    return naturalWeather(ch,{weather},displayPhase(slot*RAID_SLOT_MS),slot)===wx;
+  }
+  function raidActive(key,slot,chance,save) {
+    if(!save)return raidOpen(key,slot,chance);
+    if(raidBase(key,slot,chance))return true;
+    const buff=save.buffs?.roam;
+    if(!buff||buff.side==='from'&&save.link?.side==='to')return false;
+    const start=(slot-1)*RAID_SLOT_MS;
+    const overlap=[[buff.at??buff.until-8*RAID_SLOT_MS,buff.until],buff.was]
+      .some(span=>span&&span[0]<start+RAID_SLOT_MS&&span[1]>start);
+    return overlap&&raidBase(key,slot-1,chance);
+  }
+  function raidWindow(key, hour, chance=RAID_SLOT_CHANCE,save=null) {
+    for(let slot=hour;slot<hour+RAID_LOOKAHEAD;slot++){
+      if(!raidActive(key,slot,chance,save))continue;
+      let end=slot+1;
+      while(save&&end<=slot+12&&raidActive(key,end,chance,save))end++;
+      return {open:slot===hour,start:slot*RAID_SLOT_MS,end:end*RAID_SLOT_MS};
     }
     return null;
   }
@@ -1161,7 +1225,7 @@
   function placeLabel(place) {
     var pair = place.split(':');
     var node = pair.pop();
-    var name = PLACE_NAMES[node] || node.replace(/^Routes? ([0-9-]+)$/, '$1号道路');
+    var name = PLACE_NAMES[node] || {'Sous-sol':'地下室','Tour Radio':'广播塔'}[node] || node.replace(/^Routes? ([0-9-]+)$/, '$1号道路');
     return (pair.length ? REGION_NAMES[pair[0]] + ' · ' : '') + name;
   }
 
@@ -1209,7 +1273,7 @@
   }
 
   function setForecast(row, hit, reason, kind) {
-    var units = { ch: '场团战胜利', wild: '场有效战斗', spot: '次有效判定', other: '个至尊晶洞' };
+    var units = { ch: '场团战胜利', wild: row.hordes?'次有效判定':'场有效战斗', spot: '次有效判定', other: '个至尊晶洞' };
     function label(target, owned, pending, override) {
       if (owned) return '已拥有';
       if (pending === true) return '已生成，待拾取';
@@ -1304,7 +1368,7 @@
       const streak=pity ? raidStreak(mega,key,cnt,config) : null;
       const why = invalid(cnt,client.lossCounts?'团战挑战':'团战胜场') || (!client.ch?'章节团战规则有变，暂停本项预测':'') || (pity&&!streak?'团战保底计数异常':'') || (Number(adv.unlocked ?? -1) < rule.ch ? '对应章节尚未解锁' : '');
       const active = !why && !(ownS && (ownN || rule.shiny));
-      const slot = active ? raidWindow(key,hour,config.event) : null;
+      const slot = active ? raidWindow(key,hour,config.event,config.weatherRaids?save:null) : null;
       const forecast = active ? scanChapter(rule,cnt,sample,ownN,ownS,streak,config) : {};
       let hint='';
       if (active && streak) {
@@ -1317,7 +1381,7 @@
       return setForecast({
         key,name,where,cnt,ownN,ownS,hint,when:CH_W[when],
         normalSource:rule.shiny ? '精练之塔剧情赠送' : '',
-        lossCounts:client.lossCounts,raidAt:slot?.start ?? null,raidOpen:!!slot?.open,status:active ? raidStatus(rule,adv,slot,client.lossCounts) : ''
+        lossCounts:client.lossCounts,raidAt:slot?.start ?? null,raidEnd:slot?.end ?? null,raidOpen:!!slot?.open,status:active ? raidStatus(rule,adv,slot,client.lossCounts) : ''
       },forecast,why,'ch');
     }
 
@@ -1329,19 +1393,19 @@
       const cfg=limits?{rate:rule.rate,from:limits.from[rule.rate]??Math.round(1.5/rule.rate),step:limits.step,inclusive:true}:null;
       // X/Y 共用同一条未掉落记录，任一颗或任一颜色出货都清零。
       const misses=cfg?readStreak(mega.nd,tag,gems.some(([key])=>normal[key]||shiny[key])?0:cnt):null;
-      const why = invalid(cnt,'野外有效战斗') || (!client.wild?'野外规则有变，暂停本项预测':'') ||
+      const why = invalid(cnt,client.hordes?'野外有效判定':'野外有效战斗') || (!client.wild?'野外规则有变，暂停本项预测':'') ||
         (cfg&&misses===null?'野外保底计数异常':'');
       const forecast = why ? {} : scanWild(rule,cnt,sample,normal,shiny,misses,cfg);
       const remaining=gems.length>1?gems.filter(([key])=>!normal[key]||!shiny[key]).length:0;
-      const where = routeLocations(tag) || rule.at?.map(placeLabel).join(' / ') || '主线野外不限路段，仅击败目标家族计数';
+      const where = routeLocations(tag,client.hordes) || rule.at?.map(placeLabel).join(' / ') || '主线野外不限路段，仅击败目标家族计数';
       const wrongArea = route.name && rule.at && !rule.at.some(x => x === at || x === route.name);
       const tip = route.special ? '当前处于特殊玩法，请回主线野外' :
         wrongArea ? '当前路段不计入这颗石头' : unmetCondition(when,route,scene);
       return gems.map(([key,name]) => {
         const colors = flags(key);
         const status = colors.ownN && colors.ownS ? '' : tip;
-        const hint=!why&&cfg&&!(colors.ownN&&colors.ownS)?poolHint(misses,cfg,remaining):'';
-        return setForecast({key,name,tag,fam,when:CH_W[when],where,cnt,status,hint,...colors},
+        const hint=!why&&cfg&&!(colors.ownN&&colors.ownS)?poolHint(misses,cfg,remaining)+(client.hordes?' · 群战逐只判定，出石即停':''):'';
+        return setForecast({key,name,tag,fam,hordes:client.hordes,when:CH_W[when],where,cnt,status,hint,...colors},
           forecast[key] || {},why,'wild');
       });
     }
@@ -1401,6 +1465,7 @@
     "lopunnite": {"family":[427,428],"names":"卷卷耳、长耳兔","places":[{"ch":49,"areas":[["Pré de Floraville",3,28,29]]},{"ch":50,"areas":[["Square Paisible",2,30,31]]}]}
   };
   var FARM_CHAPTERS = {
+    22:{name:'广播塔',steps:[20.4,20.4]},
     "0": {"name":"灰色徽章","steps":[15.4,15.4]},
     "1": {"name":"蓝色徽章","steps":[29.4,29.4]},
     "3": {"name":"彩虹徽章","steps":[23.7,23.7]},
@@ -1710,7 +1775,7 @@
   }
 
   // 按游戏的遇敌权重归一化。树果影响遇敌，不参与进化石掉落或颜色判定。
-  function poolChance(pool, family, reg, dex, rarity, mystery) {
+  function poolChance(pool, family, reg, dex, rarity, mystery, extra=0) {
     if (!pool) return 0;
     var sum = 0, hits = 0;
     for (var i = 0; i < pool.length; i += 2) {
@@ -1719,10 +1784,11 @@
       if (tier > 0 && RARITY[tier] && RARITY[tier] === rarity) weight *= 2;
       if (mystery && !dex?.[id]?.regs?.[reg]) weight *= 3;
       sum += weight;
-      if (family.includes(id)) hits += weight;
+      // 已经进化到最终形态的目标不会触发群战。
+      if (family.includes(id)) hits += weight * (HORDE_FINAL.has(id)?1:1+extra);
     }
     // 没有可筛出的普通宝可梦时，游戏退回原池。
-    if (!sum && rarity === 'cheri-berry') return poolChance(pool, family, reg, dex, '', false);
+    if (!sum && rarity === 'cheri-berry') return poolChance(pool, family, reg, dex, '', false, extra);
     return sum ? hits / sum : 0;
   }
 
@@ -1731,8 +1797,16 @@
     const rest=names.map(placeLabel).filter(n=>n!==FARM_CHAPTERS[ch].name);
     return title+(rest.length?' · '+rest.join(' / '):'');
   }
-  function routeLocations(tag) {
-    return FARM_ROUTES[tag]?.places.map(({ch,areas})=>routeLabel(ch,areas.map(a=>a[0]))).join(' / ');
+  const RADIO_POOLS={
+    'Sous-sol':[19,2267206,20,809717,52,1700405,53,1068826,88,1360324,89,485830,100,1133603,101,404858,228,566802,229,202429],
+    'Tour Radio':[19,2267206,20,809717,88,1360324,89,947368,109,1700405,110,1068826,198,923077,228,680162,229,242915]
+  };
+  function wildPlaces(tag,indoor){
+    const places=FARM_ROUTES[tag]?.places;
+    return indoor&&tag==='houndoominite'?[{ch:22,areas:Object.keys(RADIO_POOLS).map(n=>[n,3,-1,0])},...places]:places;
+  }
+  function routeLocations(tag,indoor=false) {
+    return wildPlaces(tag,indoor)?.map(({ch,areas})=>routeLabel(ch,areas.map(a=>a[0]))).join(' / ');
   }
   // 天气按章节共用一小时的随机序列。优先采用当前画面，再看游走传说、限时团战和各路段气候。
   function farmWeather(save,ch,name,phase,now,scene,config) {
@@ -1744,14 +1818,18 @@
     for(const [id,r] of Object.entries(save.roam?.at||{})){
       if(r?.ch===ch&&r.until>now&&FARM_ENV.roam[id]&&!save.roam.caught?.includes(+id))return FARM_ENV.roam[id];
     }
-    if(ch===0&&name==='Route 1'&&raidOpen('pidgeotite',slot,config?.event))return 'gale';
-    if(ch===38&&name==='Sommet du Mont Mémoria'&&raidOpen('glalitite',slot,config?.event))return 'snow';
+    const active=key=>raidActive(key,slot,config?.event,config?.weatherRaids?save:null);
+    if(ch===0&&name==='Route 1'&&active('pidgeotite'))return 'gale';
+    if(ch===38&&name==='Sommet du Mont Mémoria'&&active('glalitite'))return 'snow';
+    return naturalWeather(ch,area,phase,slot);
+  }
+  function naturalWeather(ch,area,phase,slot){
     const key='ch'+ch;
     let streak=0;
     while(streak<64&&slotRoll(key+'|'+(slot-streak))<FARM_ENV.chance)streak++;
     if(!(streak%2))return '';
     const allowed=wx=>phase!=='night'||!FARM_ENV.types.includes(wx);
-    const climate=ch===34?{rain:4,sun:7,storm:1.5,ash:4}:FARM_ENV.climates[ch];
+    const climate=ch===34?{rain:4,sun:7,storm:1.5,ash:4}:ch===39?{rain:6,sun:5,storm:1.5}:FARM_ENV.climates[ch];
     const picks=Object.entries(climate).filter(([wx])=>allowed(wx));
     let draw=slotRoll(slot+'|'+key)*picks.reduce((s,x)=>s+x[1],0);
     for(const [wx,weight] of picks){
@@ -1762,6 +1840,7 @@
     return '';
   }
   function routePool(ch,name,phase,wx,now) {
+    if(ch===22)return RADIO_POOLS[name];
     const area=FARM_ENV.routes[ch+'|'+name];
     if(!area)return null;
     const key=dailyRoute(ch,now)?'1':'0';
@@ -1769,13 +1848,16 @@
     const index=phase==='night'?1:new Date(now).getHours()>=8&&new Date(now).getHours()<10?2:0;
     return FARM_ENV.pools[versions[index]];
   }
-  // 效率统一按每百个章节步骤中的有效战斗数比较。各队清场时间不同，不推算分钟数。
-  function farmChoices(rule,save,phase,now,scene,config){
+  const HORDE_FINAL=new Set([3,6,9,15,212,229,248,254,257,260,306,428]);
+  // 章内每步预计判定次数。群战有五只，最多推进到下一次出石。
+  // 只用于章节排序，各队的实际清场时间不同。
+  function farmChoices(rule,save,phase,now,scene,config,need=Infinity){
     const route=FARM_ROUTES[rule.tag],choices=[];
     if(!route||!save.adv||!Number.isInteger(save.adv.unlocked))return choices;
     if((rule.when==='night'||rule.when==='day')&&phase!==rule.when)return choices;
     const rare=buffAt(save,'rare',now),dex=buffAt(save,'dex',now);
-    for(const {ch,areas} of route.places){
+    const extra=config?.hordes?Math.max(0,Math.min(4,need-1))*(buffAt(save,'horde',now)==='pomeg-berry' ? .05 : .025):0;
+    for(const {ch,areas} of wildPlaces(rule.tag,config?.hordes)){
       if(ch>save.adv.unlocked)continue;
       let count=0;
       const names=[];
@@ -1783,7 +1865,7 @@
         if((phase==='night'?night:day)<0)continue;
         const wx=farmWeather(save,ch,name,phase,now,scene,config);
         if(rule.when==='rain'&&wx!=='rain')continue;
-        const chance=poolChance(routePool(ch,name,phase,wx,now),route.family,regionFor(ch),save.dex,rare,dex);
+        const chance=poolChance(routePool(ch,name,phase,wx,now),route.family,regionFor(ch),save.dex,rare,dex,extra);
         if(chance>0){count+=wild*chance;names.push(name)}
       }
       if(count>0)choices.push({ch,names,where:routeLabel(ch,names),count,score:count/FARM_CHAPTERS[ch].steps[Number(phase==='night')]});
@@ -1795,12 +1877,12 @@
     if(!Number.isFinite(need))return null;
     const rule=WILDS.find(r=>r.tag===row.tag),route=FARM_ROUTES[row.tag];
     if(!rule||!route)return null;
-    const choices=farmChoices(rule,save,phase,now,scene,config),best=choices[0];
+    const choices=farmChoices(rule,save,phase,now,scene,config,need),best=choices[0];
     const here=activeRoute(save.adv),ch=save.adv.chapter;
     const current=choices.find(x=>x.ch===ch);
     let note='',next=null;
     if(!best){
-      const available=route.places.filter(x=>x.ch<=save.adv.unlocked);
+      const available=wildPlaces(rule.tag,config?.hordes).filter(x=>x.ch<=save.adv.unlocked);
       if(!available.length)note='对应章节尚未解锁';
       else {
         const canAppear=available.some(x=>x.areas.some(area=>area[phase==='night'?3:2]>=0));
@@ -1808,7 +1890,7 @@
           rule.when==='rain'?'当前需等雨天':'当前增益下遇不到目标';
         if(rule.when==='rain'||!canAppear)for(let i=1;i<=24;i++){
           const at=(raidHour(now)+i)*RAID_SLOT_MS;
-          const option=farmChoices(rule,save,displayPhase(at),at,null,config)[0];
+          const option=farmChoices(rule,save,displayPhase(at),at,null,config,need)[0];
           if(option){next={...option,at,tomorrow:new Date(at).getDate()!==new Date(now).getDate()};break}
         }
       }
@@ -1821,7 +1903,7 @@
     return {need,best,choices,next,note,steps:best?need/best.score:Infinity};
   }
   function farmPace(count) {
-    return count<1?'平均 '+(1/count).toFixed(1)+' 轮计 1 场':'平均每轮计 '+Number(count.toFixed(2))+' 场';
+    return count<1?'平均 '+(1/count).toFixed(1)+' 轮计 1 次':'平均每轮计 '+Number(count.toFixed(2))+' 次';
   }
   function farmDetails(row){
     const plan=row.farm,route=FARM_ROUTES[row.tag];
@@ -1830,7 +1912,7 @@
     const title=best?'单刷推荐':next?'预计'+(next.tomorrow?'明天 ':' ')+RAID_TIME.format(next.at)+' 可刷':'';
     let html=focus?'<div class="farmbest"><b>'+title+'</b><br>'+focus.where+
       '<br><small>'+farmPace(focus.count)+'</small></div>':'';
-    const other=route.places.flatMap(({ch,areas})=>{
+    const other=wildPlaces(row.tag,row.hordes).flatMap(({ch,areas})=>{
       const names=areas.map(x=>x[0]).filter(x=>ch!==focus?.ch||!focus.names.includes(x));
       return names.length?[routeLabel(ch,names)]:[];
     });
@@ -1845,7 +1927,7 @@
       if(!(need>0&&Number.isFinite(need)&&rate>0&&Number.isFinite(rate)))return;
       if(!chapters.has(ch))chapters.set(ch,new Map());
       const channels=chapters.get(ch);
-      const item={key:row.key,kind:row.kind,name:row.name.replace('进化石','').trim(),
+      const item={key:row.key,kind:row.kind,hordes:row.hordes,name:row.name.replace('进化石','').trim(),
         count:rate*FARM_CHAPTERS[ch].steps[Number(phase==='night')],
         color:row.remN<=row.remS?'普通':'闪光',need,names,wait,rate,gain:rate/need};
       const group=channels.get(channel);
@@ -1918,7 +2000,7 @@
       const location=onePlace?'':item.names.map(placeLabel).join(' / ');
       const sub=[location,extra].filter(Boolean).join(' · ');
       return '<button class="farmitem" type="button" data-act="'+(i?'farm-extra':'farm')+'" data-kind="'+item.kind+'" data-key="'+item.key+'">'+
-        '<span>'+item.name+'</span><span>'+item.color+'还差 '+item.need+(item.kind==='spot'?' 次':' 场')+' ›</span>'+
+        '<span>'+item.name+'</span><span>'+item.color+'还差 '+item.need+(item.kind==='spot'||item.hordes?' 次':' 场')+' ›</span>'+
         (sub?'<small>'+sub+'</small>':'')+'</button>';
     }).join('');
     const runners=chapters.slice(1,3);
@@ -2168,7 +2250,7 @@
     switch (r.kind) {
       case 'other': return r.src;
       case 'ch': details = [r.where,condition,(r.lossCounts?'累计挑战 ':'累计胜场 ')+times]; break;
-      case 'wild': details = [r.fam,condition,'有效战斗 '+times]; break;
+      case 'wild': details = [r.fam,condition,(r.hordes?'有效判定 ':'有效战斗 ')+times]; break;
       default: details = [chapterName(SPOT_CHAPTER[r.key]),r.where.split(' · ').pop(),
         '队伍需 '+r.team,condition,'有效判定 '+times];
     }
@@ -2197,10 +2279,10 @@
       else if (r.pending != null) short = '可以拾取';
       else if (kind === 'other' && !r.geode) short = r.src;
       else if (Number.isFinite(soon)) short = (r.remN <= r.remS ? '普通' : '闪光') +
-        (r.lossCounts?'全胜还差 ':'还差 ') + soon + (r.geode ? ' 个至尊晶洞' : kind === 'spot' ? ' 次' : ' 场');
+        (r.lossCounts?'全胜还差 ':'还差 ') + soon + (r.geode ? ' 个至尊晶洞' : kind === 'spot' || r.hordes ? ' 次' : ' 场');
       else short = '查看条件';
       if (kind === 'ch' && r.raidAt != null) {
-        timing = r.raidOpen ? RAID_TIME.format(r.raidAt + RAID_SLOT_MS) + ' 结束' :
+        timing = r.raidOpen ? RAID_TIME.format(r.raidEnd ?? r.raidAt + RAID_SLOT_MS) + ' 结束' :
           RAID_DATE.format(r.raidAt) + ' ' + RAID_TIME.format(r.raidAt);
       } else if (kind !== 'other' && r.when) timing = r.when;
     }
@@ -2943,8 +3025,8 @@
             },
           ]
         : D.region[f.id].stages.map((st) => (f.night && st.alt ? st.alt : st));
-      const weather = D.weather[z?.wx] || {},
-        night = f.night;
+      const weather = z?.weatherDamage || D.weather[z?.wx] || {},
+        night = D.rev332 && zone ? !!(z.night || z.when==='night' || z.moon) : f.night;
       const presets = new WeakMap(),
         copies = new Map();
       const affinity = new Map();
@@ -3098,6 +3180,17 @@
         const v = pair(a, d),
           back = pair(d, a);
         return Math.log2(back.turns / v.turns);
+      }
+      function frontScore(a,foe) {
+        if(!D.rev332||foe.length<2)return foe.reduce((s,v)=>s+compare(a,v.b),0)/foe.length;
+        let incoming=0,out=0,weak=0;
+        for(const v of foe){
+          const back=pair(v.b,a);
+          incoming+=1/back.turns;
+          out=Math.max(out,1/pair(a,v.b).turns);
+          weak=Math.max(weak,back.best?.mult||0);
+        }
+        return Math.log2(out/incoming)-(weak>=4?1.5:weak>=2 ? .5 : 0);
       }
       const blankUnit = (b) => ({ b, h: b.hp, s: 0, conf: 0, life: 0, cd: 0, res: 0, miss: false, rage: 0 });
       const current = (a, d) => pair(a.b, d.b, a.s < 3 ? a.s : 0, d.s === 3 || d.s === 4 ? d.s : 0);
@@ -3285,7 +3378,7 @@
             let front = alive;
             if (!zone && p.auto) {
               const val = (b) =>
-                foe.reduce((s, v) => s + compare(b.b, v.b), 0) / foe.length + (active.includes(b) ? 0.1 : 0);
+                frontScore(b.b, foe) + (active.includes(b) ? 0.1 : 0);
               front = alive
                 .map((x) => [x, val(x)])
                 .sort((x, y) => y[1] - x[1])
@@ -5690,7 +5783,7 @@
       const head = '<div class="ep-fields rd-options">' + enemy + rdCount() + time + profile + boss + '</div>';
       const night = f.when ? f.when === 'night' : road.period === 'now' ? p.night : road.period === 'night';
       const calc = (count, candidate) =>
-        road.profile === 'full' && !candidate
+        !db.rev332 && road.profile === 'full' && !candidate
           ? atlas.match(f, count, night)
           : atlas.trySwap(f, night, count, candidate, road.profile, p);
       const base = calc(6, null),
@@ -6128,8 +6221,8 @@
         throw Error(
           c.mode === 'checked' && clientFor(b).elite ? '队伍或图鉴数据不完整，已暂停试算' : checkMessage(c, 'elite'),
         );
-      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || !!db.directChroma!==!!c.directChroma || !!db.teamRage!==!!c.teamRage || priceSource!==c.gemPrices) {
-        db = eliteRules(c.modern,c.learn252,c.directChroma,c.teamRage);
+      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || !!db.directChroma!==!!c.directChroma || !!db.teamRage!==!!c.teamRage || !!db.rev332!==!!c.rev332 || priceSource!==c.gemPrices) {
+        db = eliteRules(c.modern,c.learn252,c.directChroma,c.teamRage,c.rev332);
         priceSource=c.gemPrices;
         if(priceSource)db.gemPrices=priceSource.slice();
         engine = createPlanner(db);
@@ -7276,7 +7369,7 @@
         lastCheck = checkKey;
         root = here;
         if (!db) {
-          db = eliteRules(status.modern,status.learn252,status.directChroma,status.teamRage);
+          db = eliteRules(status.modern,status.learn252,status.directChroma,status.teamRage,status.rev332);
           engine = createPlanner(db);
           const stored = get(prefKey) || {};
           settings = { ...defaults, ...stored };
@@ -12042,7 +12135,59 @@
     67103:[[1,1],[5,3],[10,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
     67104:[[1,1],[5,3],[10,492],[15,6],[19,185],[25,8],[30,190],[36,17],[46,193],[54,306],[74,26]],
   };
-  function eliteRules(modern,learn252=false,directChroma=false,teamRage=false) {
+  function applyElite332(d) {
+    d.rev332=true;
+    d.mons[73031].stats[1]=147;
+    d.mons[73081].stats[1]=140;
+    const index=d.moveIndex;
+    index['hyperspace-fury']=d.moves.push({type:'dark',phys:true})-1;
+    for(const [key,p] of Object.entries({
+      'oblivion-wing':150,'thousand-arrows':110,'thousand-waves':110,'lands-wrath':110,
+      'core-enforcer':130,'diamond-storm':130,'hyperspace-hole':130,'hyperspace-fury':105
+    }))Object.assign(d.moves[index[key]],{p,acc:(100-20*Math.min(1,(p-40)/110))/100});
+    Object.assign(d.moves[index['dark-void']],{acc:.6,fx:'sleep',chance:.6});
+    // 用招式名替换旧等级，保留同等级其他招式的顺序。
+    for(const [id,levels] of Object.entries({
+      99:{'hammer-arm':52},110:{'heat-wave':55},389:{'leaf-storm':70,'wood-hammer':75},
+      468:{'aura-sphere':40},475:{'brick-break':46,'leaf-blade':50,'zen-headbutt':54},
+      491:{hypnosis:0,'dark-void':28},503:{megahorn:75},579:{'future-sight':60,'hammer-arm':68},
+      72001:{'hyperspace-fury':65,'hyperspace-hole':75,'future-sight':89},74751:{'leaf-blade':50}
+    })){
+      const mon=d.mons[id];
+      for(const [key,lv] of Object.entries(levels)){
+        mon.moves=mon.moves.filter(([,i])=>i!==index[key]);
+        if(lv)mon.moves.push([lv,index[key]]);
+      }
+      mon.moves.sort((a,b)=>a[0]-b[0]);
+    }
+    d.weather.psyche={psychic:1.1};
+    // 单组数值适用于全部阶级。这批首领的异色系数均与第五阶相同。
+    const updates={
+      717:{"knobs":[[6,0.58]],"wx":null},
+      718:{"knobs":[[6,1.54]],"wx":null},
+      719:{"knobs":[[6,1.92]],"wx":null},
+      720:{"knobs":[[11.34,1.61]],"wx":null},
+      71501:{"knobs":[[3,0.96],[3,0.95],[3,0.945],[3,0.935],[3,0.925]],"wx":"psyche","weatherDamage":{"psychic":1.1,"flying":0.75,"fairy":0.75}},
+      71502:{"knobs":[[3.5999999999999996,0.925],[3.5999999999999996,0.91],[3.5999999999999996,0.9],[3.5999999999999996,0.885],[3.5999999999999996,0.87]],"wx":"psyche","weatherDamage":{"psychic":1.1,"bug":0.75,"ghost":0.75}},
+      72001:{"knobs":[[6,1.19]],"wx":null},
+      73801:{"knobs":[[3.9000000000000004,0.89]],"wx":"breeze","weatherDamage":{"ice":0.75,"bug":0.75}},
+      73811:{"knobs":[[4.199999999999999,0.875]],"wx":"breeze","weatherDamage":{"ice":0.75,"bug":0.75}},
+      73821:{"knobs":[[3.9000000000000004,0.64]],"wx":"storm","weatherDamage":{"water":1.1,"fire":0.9,"grass":0.75}},
+      73831:{"knobs":[[3.5999999999999996,0.55]],"wx":"sun","weatherDamage":{"fire":1.1,"water":0.5}},
+      73841:{"knobs":[[3.5999999999999996,0.615]],"wx":"gale","weatherDamage":{"flying":1.1,"ice":0.5,"rock":0.75}},
+      77191:{"knobs":[[4.5,1.225]],"wx":"sand","weatherDamage":{"steel":0.5}}
+    };
+    for(const z of d.zones){
+      const patch=updates[z.id];
+      if(!patch)continue;
+      z.wx=patch.wx;
+      if(patch.weatherDamage)z.weatherDamage=patch.weatherDamage;
+      z.knobs[z.id]=Array.from({length:5},(_,i)=>patch.knobs[i]||patch.knobs[0]);
+      d.chroma.knobs[z.id]=z.knobs[z.id][4];
+    }
+  }
+
+  function eliteRules(modern,learn252=false,directChroma=false,teamRage=false,rev332=false) {
     const d=readEliteData();
     if (!modern) return d;
     const update={"mon":{"name":"阿尔宙斯 (妖精)","types":["fairy"],"stats":[120,120,120,120,120,120],"lg":true,"sp":493,"root":493,"reg":"sinnoh","rank":["fairy:3"],"moves":[[1,257],[15,215],[19,101],[23,93],[28,158],[33,213],[50,443],[70,295],[90,682]]},"move":{"type":"fairy","phys":false,"p":100,"acc":0.890909090909091},"drives":[{"id":64901,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64902,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64903,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64904,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]}]};
@@ -12056,6 +12201,7 @@
     d.moveIndex["judgment-fairy"]=d.moves.push(update.move)-1;
     d.drives=update.drives;
     for(const z of d.drives) d.chroma.knobs[z.id]=z.bonus;
+    if(rev332)applyElite332(d);
     return d;
   }
 

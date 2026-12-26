@@ -5,8 +5,8 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const src=fs.readFileSync(path.join(__dirname,'..','PokeCatch-Mega.user.js'),'utf8');
 const stop=src.lastIndexOf('  try { loadCfg()');
 assert(stop>0);
-const {scanWild,buildRows,clientFor,scanChapter,scanSpot,geodeConfig,wildPityConfig,eliteRules}=
-  vm.runInNewContext(src.slice(0,stop)+'return {scanWild,buildRows,clientFor,scanChapter,scanSpot,geodeConfig,wildPityConfig,eliteRules};})();',
+const {scanWild,buildRows,clientFor,scanChapter,scanSpot,geodeConfig,wildPityConfig,eliteRules,raidOpen,raidWindow,poolChance}=
+  vm.runInNewContext(src.slice(0,stop)+'return {scanWild,buildRows,clientFor,scanChapter,scanSpot,geodeConfig,wildPityConfig,eliteRules,raidOpen,raidWindow,poolChance};})();',
     {window:{},document:{getElementById(){}}},{timeout:4000});
 const current='/bundle/app.4fd8e4e847.js',prev='/bundle/app.c76e4027d8.js';
 const save=()=>({trainer:{id:'unit',since:123},adv:{unlocked:101,badges:['Maître Kalos']},
@@ -110,4 +110,48 @@ test('切换新旧战斗版本时招式表相互独立',()=>{
   const changed=Object.keys(after.mons).filter(k=>JSON.stringify(before.mons[k].moves)!==JSON.stringify(after.mons[k].moves));
   assert.equal(changed.length,34);
   assert.ok(changed.includes('66601'));
+});
+
+const game332='/bundle/app.c66a5bfb29.js';
+
+test('v0.6.332 野外判定与室内夜间路段独立于旧版',()=>{
+  const c=clientFor(game332), s=save();
+  assert(c.rev332&&c.hordes&&c.ch&&c.wild&&c.spot&&c.geodes&&c.elite&&c.teamRage);
+  const row=path=>buildRows(s,path).wild.find(r=>r.key==='houndoominite');
+  assert.match(row(game332).n,/次有效判定/);
+  assert.match(row(game332).where,/广播塔/);
+  assert.doesNotMatch(row('/bundle/app.84d26a2ecc.js').where,/广播塔/);
+  const pool=[228,1,229,1];
+  assert.equal(poolChance(pool,[228,229],'johto',{},'',false,.1),1.05);
+});
+
+test('自然降雨开放团战，游走增益按上一时段实际重叠延长，不连锁',()=>{
+  const t=499513,h=3600000,k='lucarionite';
+  assert(!raidOpen('slowbronite',t));
+  assert(raidWindow('slowbronite',t,.075,{}).open);
+  const s={buffs:{roam:{at:t*h,until:(t+1)*h}}};
+  assert.equal(raidWindow(k,t,.075,s).end,(t+2)*h);
+  assert(!raidWindow(k,t+2,.075,s).open);
+  s.buffs.roam.at=(t-1)*h;
+  s.buffs.roam.until=t*h;
+  assert(!raidWindow(k,t+1,.075,s).open);
+  s.buffs.roam.was=[t*h,t*h+1];
+  assert(raidWindow(k,t+1,.075,s).open);
+  s.buffs.roam.side='from';
+  s.link={side:'to'};
+  assert(!raidWindow(k,t+1,.075,s).open);
+});
+
+test('新版专属招式、精英阶级与独立天气倍率不影响旧构建',()=>{
+  const db=eliteRules(true,true,true,true,true),old=eliteRules(true,true,true,true);
+  const z=id=>db.zones.find(x=>x.id===id);
+  assert.equal(z(73801).weatherDamage.bug,.75);
+  assert.equal(z(71501).knobs[71501][0][1],.96);
+  assert.equal(db.chroma.knobs[71501][1],.925);
+  assert.equal(db.mons[73031].stats[1],147);
+  assert.equal(db.mons[73081].stats[1],140);
+  assert.equal(db.moves[db.moveIndex['oblivion-wing']].p,150);
+  assert.equal(old.moves[old.moveIndex['oblivion-wing']].p,80);
+  assert(db.mons[491].moves.some(([lv,i])=>lv===28&&i===db.moveIndex['dark-void']));
+  assert(db.mons[72001].moves.some(([lv,i])=>lv===65&&i===db.moveIndex['hyperspace-fury']));
 });
