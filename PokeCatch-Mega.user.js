@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.30.0
+// @version      1.31.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.30.0';
+  const VERSION = '1.31.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -912,7 +912,7 @@
   }
 
   const CH_W = Object.freeze({
-    day:'白天', night:'夜晚', sun:'晴天', fog:'雾', rain:'雨天',
+    day:'白天', night:'夜晚', sun:'大晴天', fog:'雾', rain:'雨天',
     gale:'大风', storm:'雷雨', snow:'下雪', blizzard:'暴风雪'
   });
 
@@ -1410,6 +1410,10 @@
       });
     }
 
+    // road 是当前冒险队伍，team 可能仍在等待宝可梦中心换队。
+    const inBox=new Set(mons.map(baseSpecies));
+    const plain=new Set(mons.filter(m=>!MEGA_BASE[m.id]).map(m=>Number(m.id)));
+    const selected=new Set(mons.filter(m=>Array.isArray(save.team)&&save.team.includes(m.uid)).map(baseSpecies));
     function hidden(rule) {
       const {key,name,when,team} = rule;
       const {ownN,ownS} = flags(key);
@@ -1417,24 +1421,24 @@
       const misses=client.pity ? readStreak(mega.qd,key,ownN||ownS?0:cnt) : null;
       const why = invalid(cnt,'隐藏点判定') || (!client.spot?'隐藏点规则有变，暂停本项预测':'') || (client.pity && misses===null?'隐藏点保底计数异常':'');
       const pending = client.prediction && client.spot ? spotPending(mega,key) : null;
-      const hints = [];
-      if (pending != null) hints.push('返回指定路段拾取，当前隐藏点不会继续判定');
-      else if (!ownN || !ownS) {
-        hints.push(route.special ? '请回主线指定路段' :
-          route.name && rule.at !== at ? '当前路段没有这个隐藏点' : unmetCondition(when,route,scene));
-        const absent = team.filter(([id]) => !present.has(id)).map(pair => pair[1]);
-        if (Array.isArray(lineup) && absent.length) hints.push('当前冒险队伍缺少' + absent.join('、'));
-        const left = why ? 0 : battlesToSpot(save,rule,client.spotConfig.gap);
-        if (left) hints.push('距可再次判定还需经历 ' + left + ' 场战斗');
-      }
+      const absent=team.filter(([id])=>!present.has(id)).map(([,name])=>name);
+      const unavailable=team.filter(([id])=>!inBox.has(id)).map(([,name])=>name);
+      const clash=team.filter(([id])=>!plain.has(id)).length>1;
+      const teamReady=!absent.length;
+      const canBring=!unavailable.length&&!clash;
+      const preparing=!teamReady&&team.every(([id])=>selected.has(id));
+      const label=team.map(([,name])=>name).join(' + ');
+      const crew=teamReady?'已带 '+label:unavailable.length?'盒中缺 '+unavailable.join('、'):
+        clash?'两只 Mega 无法同队':preparing?'等换队生效 · '+label:'需带 '+absent.join(' + ');
+      const status=pending!=null?'返回指定路段拾取，当前隐藏点不会继续判定':
+        (why||ownN&&ownS)?'':crew;
       const forecast = why || pending != null ? {} : scanSpot(rule,cnt,sample,ownN,ownS,misses,client.spotConfig);
       const cfg=client.spotConfig;
       const hint=!why && pending==null && misses!==null && !(ownN&&ownS)
         ? poolHint(misses,cfg) : '';
       return setForecast({
         key,name,cnt,ownN,ownS,pending,hint,where:placeLabel(rule.at),spotReady:!why,
-        teamReady:team.every(([id])=>present.has(id)),
-        when:CH_W[when],team:team.map(pair=>pair[1]).join(' + '),status:hints.filter(Boolean).join(' · ')
+        teamReady,canBring,preparing,crew,when:CH_W[when],team:label,status
       },forecast,pending == null ? why : '','spot');
     }
 
@@ -1919,6 +1923,59 @@
     html+='<div class="mmaps">击败 '+route.names+' 才计数'+(other.length?'<br>'+(focus?'其他计入路段':'计入路段')+'<br>'+other.join('<br>'):'')+'</div>';
     return html;
   }
+  function spotTime(at,now){
+    const day=RAID_DATE.format(at);
+    return (day===RAID_DATE.format(now)?'今天 ':day+' ')+RAID_TIME.format(at);
+  }
+  function planSpots(rows,save,phase,now,scene,c){
+    const special=activeRoute(save.adv||{}).special;
+    for(const [order,rule] of SPOTS.entries()){
+      const row=rows.spot?.find(r=>r.key===rule.key);
+      if(!row)continue;
+      row.plan=null;
+      if(!row.spotReady||row.pending!=null||row.ownN&&row.ownS)continue;
+      row.status=row.crew;
+      if(!c.prediction||!c.spot||!routesOk(c))continue;
+      const ch=SPOT_CHAPTER[rule.key],name=rule.at.split(':')[1];
+      if(!(ch<=save.adv?.unlocked)){row.status+=' · 章节未解锁';continue}
+      const wait=battlesToSpot(save,rule,c.spotConfig.gap);
+      const plan=row.plan={ch,name,at:rule.at,order,wait,eligible:false};
+      function match(time,period,live){
+        if(!rule.when)return true;
+        if(rule.when==='night'||rule.when==='day')return period===rule.when;
+        return farmWeather(save,ch,name,period,time,live,c.config)===rule.when;
+      }
+      if(ch===38&&!c.ch&&rule.when==='fog'){
+        row.status+=' · 山顶天气待核对';
+        continue;
+      }
+      const open=match(now,phase,scene);
+      if(rule.when){
+        for(let i=1;i<=RAID_LOOKAHEAD;i++){
+          const at=(raidHour(now)+i)*RAID_SLOT_MS;
+          if(match(at,displayPhase(at),null)!==open){
+            if(open)plan.until=at;
+            else plan.next=at;
+            break;
+          }
+        }
+        plan.timing=open?row.when+(plan.until?'至 '+RAID_TIME.format(plan.until):''):
+          plan.next?'预计'+spotTime(plan.next,now)+' '+row.when:'未来 7 天未找到'+row.when;
+        row.status+=' · '+(open?'当前':'')+plan.timing;
+      }
+      if(wait)row.status+=' · 再打 '+wait+' 场解除冷却';
+      if(special)row.status+=' · 需回到主线';
+      plan.eligible=open&&row.canBring&&!special;
+    }
+    // 同一地点先匹配队员和条件，再检查冷却。山顶有雾时恰雷姆排在诅咒娃娃之前。
+    const first=rows.spot?.find(r=>r.key==='medichamite');
+    const second=rows.spot?.find(r=>r.key==='banettite');
+    if(second?.plan?.eligible&&first?.teamReady&&first.pending==null&&!(first.ownN&&first.ownS)&&
+       (first.plan?.eligible||!c.ch)){
+      second.plan.eligible=false;
+      second.status+=c.ch?' · 雾天优先恰雷姆，刷此石请先换下恰雷姆':' · 山顶优先目标待核对';
+    }
+  }
   // 同一时刻比较各章每个步骤能完成的剩余进度。每个独立计数器只计最近一次掉落。
   function rankChapters(rows,save,phase,now,scene,c) {
     if(!save.adv||!Number.isInteger(save.adv.unlocked))return [];
@@ -1929,6 +1986,7 @@
       const channels=chapters.get(ch);
       const item={key:row.key,kind:row.kind,hordes:row.hordes,name:row.name.replace('进化石','').trim(),
         count:rate*FARM_CHAPTERS[ch].steps[Number(phase==='night')],
+        crew:row.crew,timing:row.plan?.timing,needsTeam:row.kind==='spot'&&!row.teamReady,
         color:row.remN<=row.remS?'普通':'闪光',need,names,wait,rate,gain:rate/need};
       const group=channels.get(channel);
       if(!group)channels.set(channel,{main:item,items:[item]});
@@ -1943,27 +2001,23 @@
         add(row,choice.ch,'wild:'+row.tag,choice.score,row.farm.need,choice.names);
       }
     }
-    // 隐藏点在创建章节时按配置顺序查找首个符合条件的目标，之后才检查冷却。
+    // 先保留当前队伍可判定的点，再考虑换队方案；同一地点不能重复计分。
     // 送神山两个目标共用山顶，每次创建章节最多判定其中一个。
     if(c.spot&&!activeRoute(save.adv).special){
       const occupied=new Set();
-      for(const rule of SPOTS){
-        const ch=SPOT_CHAPTER[rule.key],name=rule.at.split(':')[1];
-        const row=rows.spot?.find(r=>r.key===rule.key);
-        if(!row?.spotReady||!row.teamReady||row.pending!=null||(row.ownN&&row.ownS)||
-           occupied.has(rule.at)||!(ch<=save.adv.unlocked))continue;
-        if(rule.when&&rule.when!==phase){
-          if(rule.when==='day'||rule.when==='night')continue;
-          if(!c.ch&&ch===38){occupied.add(rule.at);continue}
-          if(farmWeather(save,ch,name,phase,now,scene,c.config)!==rule.when)continue;
+      for(const row of rows.spot.filter(r=>r.plan?.eligible).sort((a,b)=>Number(b.teamReady)-Number(a.teamReady)||a.plan.order-b.plan.order)){
+        const {ch,name,at,wait}=row.plan;
+        if(occupied.has(at)){
+          row.status+=' · 同一路段本轮只判一颗';
+          continue;
         }
-        occupied.add(rule.at);
-        const gap=c.spotConfig.gap,wait=battlesToSpot(save,rule,gap);
+        occupied.add(at);
+        const gap=c.spotConfig.gap;
         const battles=SPOT_BATTLES[ch],need=Math.min(row.remN,row.remS);
         const stepCount=FARM_CHAPTERS[ch].steps[Number(phase==='night')];
         const interval=Math.max(1,Math.ceil(gap/battles));
         const loops=Math.ceil(wait/battles)+1+(need-1)*interval;
-        add(row,ch,'spot:'+rule.at,need/(loops*stepCount),need,[name],wait);
+        add(row,ch,'spot:'+at,need/(loops*stepCount),need,[name],wait);
       }
     }
     const ranking=[];
@@ -1986,7 +2040,24 @@
       row.status=row.farm.note;
       if(row.farm.best&&(!rows.fastest||row.farm.steps<rows.fastest.farm.steps))rows.fastest=row;
     }
+    planSpots(rows,save,phase,now,scene,c);
     rows.chapters=c.prediction&&routesOk(c)?rankChapters(rows,save,phase,now,scene,c):[];
+  }
+  function spotReminder(rows){
+    const shown=rows.chapters?.[0]?.items||[];
+    const pending=rows.spot.filter(r=>r.canBring&&r.plan&&
+      !shown.some(t=>t.key===r.key)&&Number.isFinite(Math.min(r.remN,r.remS)));
+    const next=pending.filter(r=>r.plan.next).sort((a,b)=>a.plan.next-b.plan.next)[0];
+    const change=pending.filter(r=>r.plan.eligible&&(!r.teamReady||r.plan.until)&&
+      rows.chapters.some(x=>x.items.some(t=>t.key===r.key)))
+      .sort((a,b)=>(a.plan.until||Infinity)-(b.plan.until||Infinity)||byRemaining(a,b))[0];
+    const links=[change,next].filter(Boolean);
+    if(!links.length)return '';
+    return '<section class="farmnow spotnote">'+links.map(r=>
+      '<button type="button" data-act="farm-extra" data-kind="spot" data-key="'+r.key+'">'+
+      '<b>'+(r.plan.timing||(r.preparing?'等换队生效':'换队可刷'))+' · '+r.name.replace('进化石','')+'</b>'+
+      routeLabel(r.plan.ch,[r.plan.name])+' · '+r.crew+(r.plan.wait?' · 冷却 '+r.plan.wait+' 场':'')+' ›</button>'
+    ).join('')+'</section>';
   }
   function farmCard(chapters){
     const best=chapters?.[0];
@@ -1995,7 +2066,7 @@
     const onePlace=best.items.every(x=>x.names.join()===best.items[0].names.join());
     const summary=best.independent>1?'同刷 '+best.independent+' 种':shared?'共用计数':'单项优先';
     const list=best.items.map((item,i)=>{
-      const extra=item.kind==='spot'?'隐藏点'+(item.wait?' · 再打 '+item.wait+' 场解除冷却':''):
+      const extra=item.kind==='spot'?[item.crew,item.timing].filter(Boolean).join(' · ')+(item.wait?' · 再打 '+item.wait+' 场解除冷却':''):
         (best.items.length===1?farmPace(item.count):'');
       const location=onePlace?'':item.names.map(placeLabel).join(' / ');
       const sub=[location,extra].filter(Boolean).join(' · ');
@@ -2009,14 +2080,14 @@
       if(multi)runners.push(multi);
     }
     const alternatives=runners.map((x,i)=>
-      '<div><b>'+(i===2?'同刷备选':i+2)+' · '+chapterName(x.ch)+'</b><br>'+x.items.map(t=>t.name).join('、')+'</div>').join('');
+      '<div><b>'+(i===2?'同刷备选':i+2)+' · '+chapterName(x.ch)+'</b><br>'+x.items.map(t=>t.name+(t.crew?'（'+t.crew+'）':'')).join('、')+'</div>').join('');
     const expanded=VIEW.farmOpen;
-    return '<section class="farmnow"><div class="farmlead"><span>综合推荐 · '+summary+(best.here?' · 当前章节':'')+'</span>'+
+    return '<section class="farmnow"><div class="farmlead"><span>综合推荐 · '+summary+(best.items.some(t=>t.needsTeam)?' · 需调整队伍':'')+(best.here?' · 当前章节':'')+'</span>'+
       '<b>'+(onePlace?best.where:chapterName(best.ch))+'</b></div>'+list+
       '<button type="button" class="farmtoggle" data-act="farm-more" aria-expanded="'+expanded+'">'+
       (expanded?'收起 ▴':alternatives?'备选章节与推荐依据 ▾':'推荐依据 ▾')+'</button>'+
       (expanded?'<div class="farmcompare">'+alternatives+
-        '<p>按章节长度、遇敌效率和剩余次数，合计各目标的进度。共用计数只算最近一颗。隐藏点需满足队伍和时段条件。团战需手动挑战，单独列出。</p></div>':'')+'</section>';
+        '<p>按章节长度、遇敌效率和剩余次数，合计各目标的进度。共用计数只算最近一颗。隐藏点按带齐队员后计算，未到时段不计。团战需手动挑战，单独列出。</p></div>':'')+'</section>';
   }
 
   // 仅持久化本面板的显示偏好。首次升级从旧配置中提取布局。
@@ -2135,6 +2206,9 @@
         [data-act=all-raids]{color:#ddd0ff;background:#2d2844;width:100%;border-radius:0}
         .farmnow,.farmbest{display:block;text-align:left;line-height:1.55;background:#193637;color:#c3f5e4;border:1px solid #36786e;border-radius:12px;padding:9px 11px}
         .farmnow{width:100%;margin:0 0 12px;padding:0;overflow:hidden;overflow-wrap:anywhere}
+        .spotnote{background:#292845;color:#dad5ff;border-color:#514c79}
+        .spotnote button{border-color:#514c79}.spotnote button:first-child{border:0}
+        .spotnote b{color:#ffdb94}
         .farmlead{padding:9px 11px}.farmlead span,.farmitem small,.farmbest small,.farmcompare{font-size:var(--small);color:#a3e8d9}
         .farmnow b{display:block;color:#fff}.farmbest b{color:#9df2d8}
         .farmnow button{width:100%;background:transparent;color:inherit;border-radius:0;border-top:1px solid #31605a;padding:8px 11px;min-height:42px;text-align:left;font-size:var(--small)}
@@ -2269,8 +2343,9 @@
     if (r.hint) maps += '<div class="mmaps">' + r.hint + '</div>';
     var status = r.status ? '<div class="mmeta">' + r.status + '</div>' : '';
     var notice = r.notice ? '<div class="mvals"><span class="soon">' + r.notice + '</span></div>' : '';
-    if (kind === 'spot' && r.pending == null && !(ownN && ownS)) {
-      maps += '<div class="mmeta">请手动调整冒险队伍，队员到达宝可梦中心后生效。</div>';
+    if (kind === 'spot' && r.plan) {
+      maps += '<div class="mmeta">'+(r.teamReady?'':r.canBring?'换队后，抵达宝可梦中心才生效。':'')+
+        '每轮生成章节时判定一次，途中换队或天气变化要等下一轮。</div>';
     }
     var opened = VIEW.item === r.key;
     var soon = Math.min(r.remN,r.remS), short = '', timing = '';
@@ -2284,7 +2359,8 @@
       if (kind === 'ch' && r.raidAt != null) {
         timing = r.raidOpen ? RAID_TIME.format(r.raidEnd ?? r.raidAt + RAID_SLOT_MS) + ' 结束' :
           RAID_DATE.format(r.raidAt) + ' ' + RAID_TIME.format(r.raidAt);
-      } else if (kind !== 'other' && r.when) timing = r.when;
+      } else if(kind==='spot'&&r.plan)timing=[r.crew,r.plan.timing].filter(Boolean).join(' · ');
+      else if (kind !== 'other' && r.when) timing = r.when;
     }
     var glance = short ? '<small><strong>' + short + '</strong>' + (timing ? ' · ' + timing : '') + '</small>' : '';
     return '<div class="mrow"' + (r.raidAt == null ? '' : ' data-raid-at="' + r.raidAt + '"') +
@@ -2339,7 +2415,7 @@
     var completed = [].concat(rows.ch, rows.wild, rows.spot, rows.other).filter(function (row) { return !missing(row); });
     completed.sort(function (a, b) { return a.name.localeCompare(b.name, 'zh'); });
     return sectionHtml('active', '团战进行中', chapter.filter(function (row) { return row.raidOpen; }).sort(byRaidTime)) +
-      farmCard(rows.chapters) +
+      farmCard(rows.chapters) + spotReminder(rows) +
       sectionHtml('ch', '接下来的团战', chapter.filter(function (row) { return !row.raidOpen; }).sort(byRaidTime)) +
       sectionHtml('wild', '野外掉落', rows.wild.filter(missing).sort(byRemaining)) +
       sectionHtml('spot', '隐藏点', rows.spot.filter(missing).sort(byRemaining)) +

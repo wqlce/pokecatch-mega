@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'..','PokeCatch-Mega.user.js'),'utf8');
 const stop=source.lastIndexOf('  try { loadCfg()');
 const api=vm.runInNewContext(source.slice(0,stop)+
-  'return {buildRows,clientFor,adviseFarm,displayPhase,farmDetails,eliteShape,verifyElite,RAID_CORE,WEEKLY_RULES,CHECKSUMS};})();',
+  'return {buildRows,clientFor,adviseFarm,displayPhase,farmDetails,farmCard,spotReminder,eliteShape,verifyElite,RAID_CORE,WEEKLY_RULES,CHECKSUMS};})();',
   {window:{},document:{getElementById:()=>null}});
 const path249='/bundle/app.784c82c0ab.js';
 const client=api.clientFor(path249);
@@ -201,4 +201,75 @@ test('周团战独立校验，缺少战斗算法或改动通用属性仍暂停�
   for(const k of ['damage','levels','rank','adventure','boss','zones','slots','clock','forms']){
     assert.equal((await trial({[k]:undefined})).elite,false,k);
   }
+});
+
+test('盒中有成员也可建议换队同刷，实际出战优先，切换后刷新提示',()=>{
+  const s=save(),goals={pinsirite:8,gengarite:2};
+  bring(s,94,323);
+  s.team=['p323'];
+  const plan=()=>projected(s,10,goals);
+  const best=plan().chapters.find(x=>x.ch===4);
+  assert.equal(best.independent,2);
+  const spot=best.items.find(i=>i.key==='gengarite');
+  assert.equal(spot.crew,'需带 耿鬼');
+  assert(spot.needsTeam);
+  assert.match(api.farmCard([best]),/需带 耿鬼/);
+  s.road=s.team;
+  s.team=['p94'];
+  assert.match(plan().spot.find(r=>r.key==='gengarite').crew,/等换队生效/);
+  s.road=s.team;
+  assert.equal(plan().spot.find(r=>r.key==='gengarite').crew,'已带 耿鬼');
+  s.mega.wait={gengarite:0};
+  assert(!plan().chapters.some(x=>x.items.some(t=>t.key==='gengarite')));
+});
+
+test('艾路雷朵需要两名成员，缺一只或只能双 Mega 时不虚报收益',()=>{
+  const s=save(),plan=()=>projected(s,10,{galladite:5});
+  bring(s,475);
+  assert.equal(plan().chapters.length,0);
+  assert.match(plan().spot.find(r=>r.key==='galladite').crew,/盒中缺 沙奈朵/);
+  bring(s,74751,72821);s.team=[];
+  assert.equal(plan().chapters.length,0);
+  bring(s,74751,282);s.team=['p74751'];
+  assert.equal(plan().chapters[0].items[0].crew,'需带 沙奈朵');
+  s.team=[];
+  assert.equal(plan().chapters[0].items[0].crew,'需带 艾路雷朵 + 沙奈朵');
+});
+
+test('喷火驼大晴天才计入当前收益，天气未到显示下一次，当小时按实况覆盖',()=>{
+  const s=save(),path='/bundle/app.c66a5bfb29.js',client=api.clientFor(path);
+  bring(s,323);s.team=[];
+  Object.assign(s.adv,{chapter:34,nodes:[{name:'Route 112'}]});
+  function check(hour,scene=null){
+    const now=+new Date(2026,11,26,hour,15),rows=api.buildRows(s,path);
+    for(const r of [...rows.wild,...rows.spot])if(r.key!=='cameruptite')r.remN=r.remS=Infinity;
+    api.adviseFarm(rows,s,api.displayPhase(now,scene),now,scene,client);
+    return rows;
+  }
+  const sky=weather=>({place:'112号道路',phase:'day',weather});
+  const gray=check(10,sky(''));
+  assert.equal(gray.chapters.length,0);
+  assert.match(api.spotReminder(gray),/大晴天/);
+  if(new Date(2026,11,26).getTimezoneOffset()===-480){
+    assert.match(api.spotReminder(gray),/15:00/);
+    assert.equal(check(15).chapters[0].ch,34);
+    assert.match(api.farmCard(check(15).chapters),/大晴天至 16:00/);
+  }
+  const open=check(10,sky('sun'));
+  assert.equal(open.chapters[0].ch,34);
+  assert.match(api.farmCard(open.chapters),/需带 喷火驼/);
+  assert.equal(check(10,sky('rain')).chapters.length,0);
+  s.team=['p323'];
+  assert.match(api.farmCard(check(10,sky('sun')).chapters),/已带 喷火驼/);
+});
+
+test('同一山顶恰雷姆在盒中时，不挤掉已上队的诅咒娃娃',()=>{
+  const s=save();bring(s,308,354);s.team=['p354'];
+  Object.assign(s.adv,{chapter:38,nodes:[{name:'Sommet du Mont Mémoria'}]});
+  const pick=()=>projected(s,21,{medichamite:1,banettite:5},
+    {phase:'night',weather:'fog',place:'送神山山顶'}).chapters[0];
+  assert.equal(pick().items.length,1);
+  assert.equal(pick().items[0].key,'banettite');
+  s.team=['p354','p308'];
+  assert.equal(pick().items[0].key,'medichamite');
 });
