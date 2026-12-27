@@ -113,6 +113,20 @@ test('切换新旧战斗版本时招式表相互独立',()=>{
 });
 
 const game332='/bundle/app.c66a5bfb29.js';
+const game342='/bundle/app.9cd34683c1.js';
+
+test('v0.6.342 地下纪录重置后沿用开洞数和保底，精英与周团战仍可用',()=>{
+  const c=clientFor(game342), s=save();
+  assert.equal(c.mode,'known');
+  assert(c.elite&&c.modern&&c.megaChroma&&c.weekly!==false&&c.geodes&&c.ch&&c.wild&&c.spot&&c.hordes);
+  s.under.best=340;
+  s.under.stoneDry=9;
+  const forecasts=path=>buildRows(s,path).other.filter(r=>r.geode).map(r=>[r.key,r.cnt,r.line,r.hint]);
+  const prior=forecasts(game332);
+  assert.equal(prior.length,3);
+  Object.assign(s.under,{rec:1,top:340,best:0});
+  assert.deepEqual(forecasts(game342),prior);
+});
 
 test('v0.6.332 野外判定与室内夜间路段独立于旧版',()=>{
   const c=clientFor(game332), s=save();
@@ -123,6 +137,24 @@ test('v0.6.332 野外判定与室内夜间路段独立于旧版',()=>{
   assert.doesNotMatch(row('/bundle/app.84d26a2ecc.js').where,/广播塔/);
   const pool=[228,1,229,1];
   assert.equal(poolChance(pool,[228,229],'johto',{},'',false,.1),1.05);
+});
+
+test('v0.6.342 仅八只超级团战的异色倍率变化，普通各阶和旧版保留',()=>{
+  const rules=path=>{
+    const c=clientFor(path);
+    return eliteRules(c.modern,c.learn252,c.directChroma,c.teamRage,c.rev332,c.megaChroma);
+  };
+  const old=rules(game332), latest=rules(game342);
+  const expected={71501:[2.4,.892625],71502:[2.88,.8439],73801:[3.12,.8633],73811:[3.36,.8575],
+    73821:[3.12,.6144],73831:[2.88,.528],73841:[2.88,.5904],77191:[3.6,1.176]};
+  assert.deepEqual(latest.zones,old.zones);
+  for(const [id,pair] of Object.entries(expected)){
+    pair.forEach((n,i)=>assert(Math.abs(latest.chroma.knobs[id][i]-n)<1e-12,id+' #'+i));
+    assert.deepEqual(old.chroma.knobs[id],old.zones.find(z=>z.id===+id).knobs[id][4]);
+  }
+  for(const [id,pair] of Object.entries(old.chroma.knobs)){
+    if(!expected[id])assert.deepEqual(latest.chroma.knobs[id],pair);
+  }
 });
 
 test('自然降雨开放团战，游走增益按上一时段实际重叠延长，不连锁',()=>{

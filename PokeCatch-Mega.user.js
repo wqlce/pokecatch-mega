@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.31.0
+// @version      1.32.0
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.31.0';
+  const VERSION = '1.32.0';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -35,7 +35,8 @@
     '/bundle/app.34dfb8a4eb.js': 'v0.6.292',
     '/bundle/app.9c5cbb99cb.js': 'v0.6.312',
     '/bundle/app.84d26a2ecc.js': 'v0.6.32',
-    '/bundle/app.c66a5bfb29.js': 'v0.6.332'
+    '/bundle/app.c66a5bfb29.js': 'v0.6.332',
+    '/bundle/app.9cd34683c1.js': 'v0.6.342'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -396,7 +397,8 @@
   const BUILD_29='/bundle/app.3e8639af06.js';
   const BUILD_292='/bundle/app.34dfb8a4eb.js';
   const BUILD_332='/bundle/app.c66a5bfb29.js';
-  const TEAM_RAGE_BUILDS=[BUILD_332,'/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
+  const BUILD_342='/bundle/app.9cd34683c1.js';
+  const TEAM_RAGE_BUILDS=[BUILD_342,BUILD_332,'/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
   const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29,BUILD_292,...TEAM_RAGE_BUILDS];
   const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
   const DIRECT_CHROMA={adventure:'17d27b0eece9e98caefee88e',zones:'12f2a812717acb900601793d'};
@@ -419,11 +421,12 @@
     const modern=RAID_BUILDS.includes(path);
     const learn252=UPDATED_MOVES_BUILDS.includes(path);
     const teamRage=TEAM_RAGE_BUILDS.includes(path);
-    const rev332=path===BUILD_332;
+    const megaChroma=path===BUILD_342;
+    const rev332=path===BUILD_332||megaChroma;
     const config=rev332?{...RAID_252,weatherRaids:true,hordes:true}:learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
     return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
-      rev332,hordes:rev332,learn252,directChroma:path===BUILD_292||teamRage,teamRage,lossCounts:teamRage,
+      rev332,megaChroma,hordes:rev332,learn252,directChroma:path===BUILD_292||teamRage,teamRage,lossCounts:teamRage,
       spotConfig:learn252?SPOT_252:SPOT_246,wildConfig:learn252?WILD_252:null,geodeConfig:learn252?GEODE_252:null}];
   }));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
@@ -700,6 +703,16 @@
     gems:['b337d2aef6f2dfb35255f556','d3fc354d855119d6e37dfdc6'],
     zones:['12f2a812717acb900601793d','ce654db748d7efd64f505810'],
   };
+  // 继承 332 的战斗和掉落规则。任务蛋、离线保存与地下纪录拆分不改变晶洞计数。
+  // 只有新版 zones 的完整规则匹配时才使用异色超级团战的独立倍率。
+  const UPDATED_342={
+    world:'f7ba10c061817a82f8e857a8',
+    adventure:'7f89cebf357eedb69a8a7990',
+    rank:'abc9e0b645624fdb71657364',
+    game:'31a5e6ddab977357a53818e8',
+    gems:'57d409a3af62e6c5e333abca',
+    zones:'e20f6c1ece1d576e8d33d9c0'
+  };
   async function matchRule(key,raw,text,encoder,modernZones,current){
     const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29,RULE_DIGESTS_292,RULE_DIGESTS_312,RULE_DIGESTS_32]
       .map(profile=>profile[key]).filter(Boolean);
@@ -709,8 +722,9 @@
     if(!relevant)return raw;
     const digest=(await checksum(encoder.encode(canonical(relevant)))).slice(0,24);
     const update=RULE_DIGESTS_332[key];
-    if(update && digest===update[1]){
+    if(update && (digest===update[1]||digest===UPDATED_342[key])){
       current.add(key);
+      if(key==='zones'&&digest===UPDATED_342.zones)current.add('megaChroma');
       return update[0];
     }
     return pairs.find(pair=>digest===pair[1])?.[0]||raw;
@@ -747,6 +761,7 @@
     const support=stoneSupport(parts,hashes,bad,spot?.values||SPOT_246,wild?.values,geode?.values);
     const combat=['game','forms','adventure','moves','status','accuracy','zones','clock','weather'];
     const rev332=combat.every(k=>current.has(k));
+    const megaChroma=rev332&&current.has('megaChroma');
     const mixed=!rev332&&combat.some(k=>current.has(k));
     if(mixed)bad.add('combat');
     const hordes=current.has('wildRoll');
@@ -762,7 +777,7 @@
     const version = code.match(/\.CHANGELOG=\[\{[^}]{0,80}title:"[^"]{0,32}v(\d+(?:\.\d+){1,4})\b/)?.[1];
     const gemPrices=matched.includes('rank')?gemPriceTable(parts.rank):undefined;
     if(support.ch&&support.lossCounts)bad.delete('raids');
-    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite:elite&&sameLearn&&!mixed,rev332,hordes,learn252,directChroma,teamRage,weekly,matched,gemPrices,
+    return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite:elite&&sameLearn&&!mixed,rev332,megaChroma,hordes,learn252,directChroma,teamRage,weekly,matched,gemPrices,
       changed:[...bad].filter(k=>!(route246&&k==='daily') && !(support.pity&&(
         Object.hasOwn(PITY_RULES,k)&&[PITY_RULES[k],PITY_252[k]].includes(hashes[k]) || k==='raidConfig'&&support.config)))};
   }
@@ -6297,8 +6312,8 @@
         throw Error(
           c.mode === 'checked' && clientFor(b).elite ? '队伍或图鉴数据不完整，已暂停试算' : checkMessage(c, 'elite'),
         );
-      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || !!db.directChroma!==!!c.directChroma || !!db.teamRage!==!!c.teamRage || !!db.rev332!==!!c.rev332 || priceSource!==c.gemPrices) {
-        db = eliteRules(c.modern,c.learn252,c.directChroma,c.teamRage,c.rev332);
+      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || !!db.directChroma!==!!c.directChroma || !!db.teamRage!==!!c.teamRage || !!db.rev332!==!!c.rev332 || !!db.megaChroma!==!!c.megaChroma || priceSource!==c.gemPrices) {
+        db = eliteRules(c.modern,c.learn252,c.directChroma,c.teamRage,c.rev332,c.megaChroma);
         priceSource=c.gemPrices;
         if(priceSource)db.gemPrices=priceSource.slice();
         engine = createPlanner(db);
@@ -7445,7 +7460,7 @@
         lastCheck = checkKey;
         root = here;
         if (!db) {
-          db = eliteRules(status.modern,status.learn252,status.directChroma,status.teamRage,status.rev332);
+          db = eliteRules(status.modern,status.learn252,status.directChroma,status.teamRage,status.rev332,status.megaChroma);
           engine = createPlanner(db);
           const stored = get(prefKey) || {};
           settings = { ...defaults, ...stored };
@@ -12263,7 +12278,7 @@
     }
   }
 
-  function eliteRules(modern,learn252=false,directChroma=false,teamRage=false,rev332=false) {
+  function eliteRules(modern,learn252=false,directChroma=false,teamRage=false,rev332=false,megaChroma=false) {
     const d=readEliteData();
     if (!modern) return d;
     const update={"mon":{"name":"阿尔宙斯 (妖精)","types":["fairy"],"stats":[120,120,120,120,120,120],"lg":true,"sp":493,"root":493,"reg":"sinnoh","rank":["fairy:3"],"moves":[[1,257],[15,215],[19,101],[23,93],[28,158],[33,213],[50,443],[70,295],[90,682]]},"move":{"type":"fairy","phys":false,"p":100,"acc":0.890909090909091},"drives":[{"id":64901,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64902,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64903,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]},{"id":64904,"reg":"unova","chromaOf":649,"bonus":[5.136,2.16]}]};
@@ -12278,6 +12293,15 @@
     d.drives=update.drives;
     for(const z of d.drives) d.chroma.knobs[z.id]=z.bonus;
     if(rev332)applyElite332(d);
+    if(rev332&&megaChroma){
+      d.megaChroma=true;
+      // 异色原先与普通Ⅴ阶共用数组，单独创建倍率，避免污染普通战。
+      const rates={71501:.965,71502:.97,73801:.97,73811:.98,73821:.96,73831:.96,73841:.96,77191:.96};
+      for(const [id,rate] of Object.entries(rates)){
+        const [hp,power]=d.chroma.knobs[id];
+        d.chroma.knobs[id]=[hp*.8,power*rate];
+      }
+    }
     return d;
   }
 
