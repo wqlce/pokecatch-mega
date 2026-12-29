@@ -276,6 +276,26 @@ const {db: modern, sim: raids, guide: revised} = vm.runInNewContext(
   '({db,sim,guide:createRoadmap(db,readRoadData(),sim)})', {}, {timeout:5000}
 );
 const tuesday = Date.parse('2026-12-15T04:00Z');
+test('v0.6.354 倒下的低等级队员不再拖慢首领怒气，单人队不变',()=>{
+  const s=sample([103,589,464,609,248,437,250]);
+  for(const [i,m] of s.mons.entries()){
+    Object.assign(m,{level:i===0||i===6?100:1,rank:i===0?5:0});
+    s.dex[m.id]={caught:1,shiny:1};
+  }
+  s.elite={250:{r:{t:4}}};
+  const data=vm.runInNewContext(model+tables+'\neliteRules(true,true,true,true,true,true,true)');
+  // 两边固定相同首领数值与随机序列，仅改变怒气规则。
+  const run=(rev354,count)=>{
+    const engine=createPlanner({...data,rev354}),p=engine.read(s,{night:false,now:tuesday});
+    const f=p.targets.find(x=>x.id===250);
+    const r=engine.sim(p,f,p.mons.slice(0,count),128);
+    assert.equal(r.n,128);
+    return [r.win,r.progress,r.actions];
+  };
+  assert.deepEqual(run(true,1),run(false,1));
+  assert.notDeepEqual(run(true,6),run(false,6));
+});
+
 test('v0.6.312 少人怒气加速，满编不变，电系首领免疫麻痹',()=>{
   const s=sample([103,589,464,609,248,437,145,250]);
   for(const m of s.mons) {

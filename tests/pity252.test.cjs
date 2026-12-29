@@ -114,6 +114,33 @@ test('切换新旧战斗版本时招式表相互独立',()=>{
 
 const game332='/bundle/app.c66a5bfb29.js';
 const game342='/bundle/app.9cd34683c1.js';
+const game354='/bundle/app.a1d85fb417.js';
+
+test('v0.6.354 异色与普通分开计算，盖诺赛克特四种卡带形态也同步',()=>{
+  const c=clientFor(game354);
+  const db=eliteRules(c.modern,c.learn252,c.directChroma,c.teamRage,c.rev332,c.megaChroma,c.rev354);
+  const old=eliteRules(true,true,true,true,true,true);
+  assert.equal(db.chroma.boost,.15);
+  assert.equal(old.chroma.boost,.1);
+  const values=id=>db.zones.find(z=>z.id===id).knobs[id];
+  assert.equal(values(73831)[4][1],.526);
+  assert.equal(db.chroma.knobs[73831][1],.526*.848);
+  assert.equal(db.chroma.knobs[73831][0],2.88);
+  assert.equal(old.chroma.knobs[73831][1],.528);
+  assert.equal(values(377)[0][1],.984);
+  assert.equal(values(377)[4][1],1.097);
+  assert.equal(db.chroma.knobs[38601][1],1.974*1.018);
+  for(const drive of db.drives)assert.equal(db.chroma.knobs[drive.id][1],2.004*.895);
+});
+
+test('v0.6.354 章节战败、天气、晶洞和每周团战仍可用',()=>{
+  const c=clientFor(game354);
+  assert.equal(c.mode,'known');
+  assert(c.rev354&&c.rev332&&c.megaChroma&&c.elite&&c.weekly!==false);
+  assert(c.ch&&c.lossCounts&&c.config.weatherRaids&&c.geodes&&c.wild&&c.spot);
+  assert.equal(buildRows(save(),game354).other.filter(r=>r.geode).length,3);
+  assert(!clientFor(game342).rev354);
+});
 
 test('v0.6.342 地下纪录重置后沿用开洞数和保底，精英与周团战仍可用',()=>{
   const c=clientFor(game342), s=save();
