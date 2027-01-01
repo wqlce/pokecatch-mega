@@ -201,6 +201,17 @@ test('自然降雨开放团战，游走增益按上一时段实际重叠延长�
   assert(!raidWindow(k,t+1,.075,s).open);
 });
 
+test('0.6.41 游走增益延长后跳过相邻时段，旧版仍连续开放',()=>{
+  const t=499504,h=3600000,k='slowbronite';
+  const s={buffs:{roam:{at:(t-5)*h,until:(t+2)*h}}};
+  const c=clientFor('/bundle/app.b24eef4629.js');
+  assert(c.config.raidBreak);
+  assert(raidWindow(k,t,.075,s).open);
+  assert(raidWindow(k,t-1,.075,s,true).open);
+  assert.equal(raidWindow(k,t-1,.075,s,true).end,t*h);
+  assert(!raidWindow(k,t,.075,s,true).open);
+});
+
 test('新版专属招式、精英阶级与独立天气倍率不影响旧构建',()=>{
   const db=eliteRules(true,true,true,true,true),old=eliteRules(true,true,true,true);
   const z=id=>db.zones.find(x=>x.id===id);

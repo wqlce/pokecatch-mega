@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'..','PokeCatch-Mega.user.js'),'utf8');
 const stop=source.lastIndexOf('  try { loadCfg()');
-function open(scope,dayfile,runBoard=false) {
+function open(scope,dayfile,runBoard=false,build='1c6ca6eb54') {
   const mons=[103,589,464,609,64602,72481,144,145].map((id,i)=>({uid:'m'+i,id,level:100,rank:5,reg:'kanto'}));
   const save={trainer:{id:'fixture',since:123},mons,team:mons.slice(0,6).map(m=>m.uid),items:{},
     adv:{unlocked:101,badges:['Forêt','Maître Kalos'],zone:{id:145}},
@@ -17,7 +17,7 @@ function open(scope,dayfile,runBoard=false) {
     GM_getValue:k=>k==='pcgElitePrefs1'?JSON.stringify({scope,mode:'long',shiny:'prefer'}):'',
     GM_setValue:k=>writes.push(k),
     window:{location:new URL('https://pokecatch-online.app/'),localStorage:{getItem:k=>JSON.stringify(k==='pokecatch.dayfile'?dayfile:save)}},
-    document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[{src:dayfile?'/bundle/app.1c6ca6eb54.js':'/bundle/app.784c82c0ab.js'}]}};
+    document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[{src:dayfile?'/bundle/app.'+build+'.js':'/bundle/app.784c82c0ab.js'}]}};
   if(dayfile)context.Date=class extends Date {static now(){return Date.parse('2026-12-18T04:00:00Z')}};
   const controller=vm.runInNewContext(source.slice(0,stop)+
     "sr={querySelector:()=>root};bodyEl={};VIEW.page='elite';CFG.hud=true;Elite.sync();return Elite;})();",context);
@@ -107,6 +107,20 @@ test('正式预告单独显示，持有本体才能试算。周次失效时不�
   file.megaNext.week='2026-12-29';
   app.refresh();
   assert.doesNotMatch(app.html(),/下周预告|zone:73801|zone:73821/);
+  assert.deepEqual(app.writes,[]);
+});
+test('新版同组双首领可切换，单关直接显示对应的投球进度',()=>{
+  const app=open('all',{v:1,day:'2026-12-18',megaNext:{week:'2026-12-22',boss:71502}},false,'b24eef4629');
+  app.save.mons.push({id:150,uid:'m150',level:100,reg:'kanto'});
+  app.save.dex[150]={caught:1};
+  app.save.elite[71502]={mc:{caught:1},r:{t:5},cx:{tries:250}};
+  app.refresh();
+  assert.match(app.html(),/zone:71501\/capture/);
+  assert.match(app.html(),/zone:71502\/cx2/);
+  app.select('zone:71502/cx2');
+  assert.match(app.html(),/已投 250 球 · 下一球捕获率 1\.1%/);
+  app.select('zone:71501/capture');
+  assert.match(app.html(),/已投 0 球 · 下一球捕获率 1%/);
   assert.deepEqual(app.writes,[]);
 });
 test('日程按巴黎时间切换，周二只使用当日团战，忽略过期和异常数据',()=>{
