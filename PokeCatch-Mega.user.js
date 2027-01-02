@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.34.0
+// @version      1.34.1
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.34.0';
+  const VERSION = '1.34.1';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -38,7 +38,8 @@
     '/bundle/app.c66a5bfb29.js': 'v0.6.332',
     '/bundle/app.9cd34683c1.js': 'v0.6.342',
     '/bundle/app.a1d85fb417.js': 'v0.6.354',
-    '/bundle/app.b24eef4629.js': 'v0.6.41'
+    '/bundle/app.b24eef4629.js': 'v0.6.41',
+    '/bundle/app.f69a4c4cb9.js': 'v0.6.421'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -403,7 +404,8 @@
   const BUILD_342='/bundle/app.9cd34683c1.js';
   const BUILD_354='/bundle/app.a1d85fb417.js';
   const BUILD_41='/bundle/app.b24eef4629.js';
-  const TEAM_RAGE_BUILDS=[BUILD_41,BUILD_354,BUILD_342,BUILD_332,'/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
+  const BUILD_421='/bundle/app.f69a4c4cb9.js';
+  const TEAM_RAGE_BUILDS=[BUILD_421,BUILD_41,BUILD_354,BUILD_342,BUILD_332,'/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
   const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29,BUILD_292,...TEAM_RAGE_BUILDS];
   const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
   const DIRECT_CHROMA={adventure:'17d27b0eece9e98caefee88e',zones:'12f2a812717acb900601793d'};
@@ -426,7 +428,7 @@
     const modern=RAID_BUILDS.includes(path);
     const learn252=UPDATED_MOVES_BUILDS.includes(path);
     const teamRage=TEAM_RAGE_BUILDS.includes(path);
-    const rev41=path===BUILD_41;
+    const rev41=path===BUILD_41||path===BUILD_421;
     const rev354=rev41||path===BUILD_354;
     const megaChroma=path===BUILD_342||rev354;
     const rev332=path===BUILD_332||megaChroma;
@@ -531,11 +533,12 @@
   const AUX_METHODS = {
     clock:'forecast changes hours',
     game:'ledgerGaps stampLedger coinIn coinOut tradePreview tradeBlock shinyTradeBase setFav takeOutMon putInMon originOf penOffer buyPenSlot feedDittoBerry toPension fromPension swapPension reorderPension pensionTick usePensionBerry openEgg hatchEgg giftEgg releaseMon',
-    adventure:'npcTrade startFete15 startTower leaveTower chooseRiddle townOdds',
+    // 仅一键优化使用的预演入口。正式战斗、共用的组队和伤害函数继续校验。
+    adventure:'npcTrade startFete15 startTower leaveTower chooseRiddle townOdds stageBoss stageRoad stageLeague',
     zones:'record flush loadBoard board whenText',
     megaRaid:'loadWeek',
     drops:'homeOf',
-    gems:'buyGem offer reroll buySlot'
+    gems:'buyGem offer reroll buySlot rerollThemes'
   };
   function omitAuxiliary(key,s) {
     const fields=AUX_METHODS[key];
@@ -611,7 +614,8 @@
         return eliteShape(key,s).replace(/,tips:\[\d+(?:,\d+)*\]/g,',tips:[]').replace(/([,{])text:"(?:[^"\\]|\\.)*"/g,'$1text:""');
       case 'rank':
         if(!gemPriceTable(s))return '';
-        return s.replace(/,GEM_PRICE:\[[\d.e,]+\]/,',GEM_PRICE:[]')
+        return s.replace(/,THEME_REROLL:\d+(?=,START_BONUS:)/,'')
+          .replace(/,GEM_PRICE:\[[\d.e,]+\]/,',GEM_PRICE:[]')
           .replace(/,(OFFER|OFFER_HOURS|REROLL):[\d.e]+(?=,)/g,',$1:0');
       case 'accuracy': return s.replace(/,MULTI_HIT_GAP_MS:\d+,/,',');
       case 'berry': return s.includes(',BUFF_BERRIES:')?s.slice(s.indexOf(',BUFF_BERRIES:')).replace(label,'$1$2:""'):'';
@@ -737,6 +741,11 @@
     gems:'2f33f7dc4909407c37bcf141',zones:'f7968b996a2f716528e9f4a3',
     megaRaid:'9dadb41cfce528ad3f81d344'
   };
+  // 0.6.421 更改了分区树果、战斗预演和至尊宝石池，沿用 0.6.41 的战斗参数与进化石判定。
+  const UPDATED_421={
+    raids:'587ee1b1e8463913cd1a22f6',game:'93a92f5c043010ab6366898e',
+    adventure:'a18c2ccbfedd3dc073924789',gems:'a36a2865c8a312bb1c43fbcd'
+  };
   async function matchRule(key,raw,text,encoder,modernZones,current){
     const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29,RULE_DIGESTS_292,RULE_DIGESTS_312,RULE_DIGESTS_32]
       .map(profile=>profile[key]).filter(Boolean);
@@ -746,7 +755,7 @@
     if(!relevant)return raw;
     const digest=(await checksum(encoder.encode(canonical(relevant)))).slice(0,24);
     const update=RULE_DIGESTS_332[key];
-    if(digest===UPDATED_41[key]){
+    if(digest===UPDATED_41[key]||digest===UPDATED_421[key]){
       current.add(key);
       current.add('41:'+key);
       if(key==='levels')return CHECKSUMS.levels[0];
@@ -1115,11 +1124,17 @@
     const [ch,wx,weather]=entry;
     return naturalWeather(ch,{weather},displayPhase(slot*RAID_SLOT_MS),slot)===wx;
   }
+  function currentBuff(save,family) {
+    const buff=save.buffs?.[family];
+    // 分区存档会交换整张增益表，旧存档则在同一张表里标明来源。
+    if(!save.link?.stash?.buffs&&save.link?.side==='to'&&buff?.side==='from')return null;
+    return buff;
+  }
   function raidActive(key,slot,chance,save,raidBreak=false) {
     if(!save)return raidOpen(key,slot,chance);
     const base=raidBase(key,slot,chance);
-    const buff=save.buffs?.roam;
-    if(!buff||buff.side==='from'&&save.link?.side==='to')return base;
+    const buff=currentBuff(save,'roam');
+    if(!buff)return base;
     const spans=[[buff.at??buff.until-8*RAID_SLOT_MS,buff.until],buff.was];
     const overlap=t=>spans.some(span=>span&&span[0]<(t+1)*RAID_SLOT_MS&&span[1]>t*RAID_SLOT_MS);
     if(!raidBreak)return base||overlap(slot-1)&&raidBase(key,slot-1,chance);
@@ -1782,8 +1797,8 @@
   }
 
   function buffAt(save, family, now) {
-    var buff = save.buffs && save.buffs[family];
-    return buff && buff.until > now && !(buff.side === 'from' && save.link?.side === 'to') ? buff.key : '';
+    const buff=currentBuff(save,family);
+    return buff && buff.until > now ? buff.key : '';
   }
   const farmDate = new Intl.DateTimeFormat('en-CA', {
     timeZone:'Europe/Paris', year:'numeric', month:'2-digit', day:'2-digit'

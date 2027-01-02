@@ -5,8 +5,8 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const src=fs.readFileSync(path.join(__dirname,'..','PokeCatch-Mega.user.js'),'utf8');
 const stop=src.lastIndexOf('  try { loadCfg()');
 assert(stop>0);
-const {scanWild,buildRows,clientFor,scanChapter,scanSpot,geodeConfig,wildPityConfig,eliteRules,raidOpen,raidWindow,poolChance}=
-  vm.runInNewContext(src.slice(0,stop)+'return {scanWild,buildRows,clientFor,scanChapter,scanSpot,geodeConfig,wildPityConfig,eliteRules,raidOpen,raidWindow,poolChance};})();',
+const {scanWild,buildRows,clientFor,scanChapter,scanSpot,geodeConfig,wildPityConfig,eliteRules,raidOpen,raidWindow,poolChance,buffAt}=
+  vm.runInNewContext(src.slice(0,stop)+'return {scanWild,buildRows,clientFor,scanChapter,scanSpot,geodeConfig,wildPityConfig,eliteRules,raidOpen,raidWindow,poolChance,buffAt};})();',
     {window:{},document:{getElementById(){}}},{timeout:4000});
 const current='/bundle/app.4fd8e4e847.js',prev='/bundle/app.c76e4027d8.js';
 const save=()=>({trainer:{id:'unit',since:123},adv:{unlocked:101,badges:['Maître Kalos']},
@@ -210,6 +210,31 @@ test('0.6.41 游走增益延长后跳过相邻时段，旧版仍连续开放',()
   assert(raidWindow(k,t-1,.075,s,true).open);
   assert.equal(raidWindow(k,t-1,.075,s,true).end,t*h);
   assert(!raidWindow(k,t,.075,s,true).open);
+});
+
+test('0.6.421 章节、晶洞及双首领沿用 0.6.41 已核对的参数',()=>{
+  const path='/bundle/app.f69a4c4cb9.js', c=clientFor(path);
+  assert.equal(c.label,'v0.6.421');
+  assert(c.elite&&c.rev41&&c.weekly!==false&&c.lossCounts);
+  assert(c.wild&&c.spot&&c.ch&&c.geodes&&c.config.raidBreak);
+  assert.equal(buildRows(save(),path).other.filter(r=>r.geode).length,3);
+  assert.equal(c.geodeConfig.rate,.1);
+});
+
+test('分区后的增益只取当前地区，尚未迁移的存档仍按旧 side 过滤',()=>{
+  const t=499513,h=3600000,k='lucarionite', until=(t+1)*h;
+  const buffs={roam:{side:'from',at:t*h,until},horde:{side:'from',key:'pomeg-berry',until}};
+  const s={link:{side:'to',stash:{}},buffs};
+  assert.equal(buffAt(s,'horde',t*h),'');
+  assert(!raidWindow(k,t+1,.075,s,true).open);
+  s.link.stash.buffs={};
+  assert.equal(buffAt(s,'horde',t*h),'pomeg-berry');
+  assert.equal(buffAt(s,'horde',until),'');
+  assert(raidWindow(k,t+1,.075,s,true).open);
+  s.link.stash.buffs=buffs;
+  s.buffs={};
+  assert.equal(buffAt(s,'horde',t*h),'');
+  assert(!raidWindow(k,t+1,.075,s,true).open);
 });
 
 test('新版专属招式、精英阶级与独立天气倍率不影响旧构建',()=>{
