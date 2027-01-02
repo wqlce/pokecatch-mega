@@ -6,6 +6,24 @@ const {clientFor,eliteRulesFor,createPlanner}=vm.runInNewContext(source.slice(0,
   'return {clientFor,eliteRulesFor,createPlanner};})();',{window:{},document:{getElementById(){}}});
 const client=clientFor('/bundle/app.b24eef4629.js'),db=eliteRulesFor(client),e=createPlanner(db);
 const old=eliteRulesFor(clientFor('/bundle/app.a1d85fb417.js'));
+test('0.6.422 普通和异色阿尔宙斯各自只计不同的Ⅴ阶形态，试升阶也计入',()=>{
+  const status=clientFor('/bundle/app.6dc1e3bcd9.js'),now=createPlanner(eliteRulesFor(status));
+  assert(status.elite&&status.geodes&&status.ch&&status.rev41&&status.splitGod);
+  const save={adv:{unlocked:101},mons:[
+    {uid:'a',id:493,rank:5,level:100},{uid:'b',id:49301,rank:5,level:100},
+    {uid:'c',id:49307,rank:4,level:100,shiny:true}],
+    pension:{mons:[{mon:{id:493,rank:5}}]},under:{slots:[{mons:[{id:49302,rank:5,shiny:true}]}]}};
+  const hp=(engine,p,m)=>engine.stats(p,m,{t:5,tag:'zone'}).values[0];
+  const p=now.read(save),prev=e.read(save);
+  assert.equal(hp(now,p,p.mons[0]),Math.floor(350*1.02*1.15**5));
+  assert.equal(hp(now,p,p.mons[2]),Math.floor(350*1.01*1.15**4));
+  assert.equal(hp(now,p,{...p.mons[2],r:5}),Math.floor(350*1.02*1.15**5));
+  assert.equal(hp(e,prev,prev.mons[0]),Math.floor(350*1.03*1.15**5));
+  const all={...save,mons:[493,...Array.from({length:17},(_,i)=>49301+i)]
+    .map(id=>({uid:String(id),id,rank:5,level:100,shiny:true}))};
+  const full=now.read(all);
+  assert.equal(hp(now,full,full.mons[0]),Math.floor(350*1.2*1.15**5));
+});
 function sample(boss,live=false){
   const mons=[150,382,383,384,719,435].map(id=>({id,uid:'m'+id,level:100,rank:5}));
   return e.read({trainer:{id:'fixture'},adv:{badges:['Forêt','Maître Kalos'],unlocked:101},

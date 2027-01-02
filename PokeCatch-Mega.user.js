@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokeCatch Mega 石预测
 // @namespace    pcg-mega
-// @version      1.34.1
+// @version      1.34.2
 // @description  按存档推荐可同时刷多颗 Mega 石的章节，试算团战和精英的胜率、配队与培养收益。只读运行。
 // @match        *://pokecatch-online.app/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   "use strict";
   // 沿用安装标识和面板入口。只读取显示偏好，升级后不执行游戏操作。
   if (window.PCG_MEGA != null || document.getElementById('pcg-mega-host')) return;
-  const VERSION = '1.34.1';
+  const VERSION = '1.34.2';
   const CFG_KEY = "pcgMegaDisplayV2";
   const CAP = 50_000;
   var GAME_BUILDS = {
@@ -39,7 +39,8 @@
     '/bundle/app.9cd34683c1.js': 'v0.6.342',
     '/bundle/app.a1d85fb417.js': 'v0.6.354',
     '/bundle/app.b24eef4629.js': 'v0.6.41',
-    '/bundle/app.f69a4c4cb9.js': 'v0.6.421'
+    '/bundle/app.f69a4c4cb9.js': 'v0.6.421',
+    '/bundle/app.6dc1e3bcd9.js': 'v0.6.422'
   };
   // 核对公开包的文本，不运行下载内容。保留数字、字面量、字段和操作符。
   // 压缩产生的短变量会随无关更新改名，用同一语句里的出现次序代替。
@@ -405,7 +406,8 @@
   const BUILD_354='/bundle/app.a1d85fb417.js';
   const BUILD_41='/bundle/app.b24eef4629.js';
   const BUILD_421='/bundle/app.f69a4c4cb9.js';
-  const TEAM_RAGE_BUILDS=[BUILD_421,BUILD_41,BUILD_354,BUILD_342,BUILD_332,'/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
+  const BUILD_422='/bundle/app.6dc1e3bcd9.js';
+  const TEAM_RAGE_BUILDS=[BUILD_422,BUILD_421,BUILD_41,BUILD_354,BUILD_342,BUILD_332,'/bundle/app.9c5cbb99cb.js','/bundle/app.84d26a2ecc.js'];
   const UPDATED_MOVES_BUILDS=[BUILD_252,BUILD_26,BUILD_27,BUILD_281,'/bundle/app.89a670ab8f.js',BUILD_29,BUILD_292,...TEAM_RAGE_BUILDS];
   const RAID_BUILDS=['/bundle/app.0858e68d80.js','/bundle/app.f62bce8f30.js','/bundle/app.21515a1bca.js','/bundle/app.784c82c0ab.js','/bundle/app.c76e4027d8.js',...UPDATED_MOVES_BUILDS];
   const DIRECT_CHROMA={adventure:'17d27b0eece9e98caefee88e',zones:'12f2a812717acb900601793d'};
@@ -428,14 +430,14 @@
     const modern=RAID_BUILDS.includes(path);
     const learn252=UPDATED_MOVES_BUILDS.includes(path);
     const teamRage=TEAM_RAGE_BUILDS.includes(path);
-    const rev41=path===BUILD_41||path===BUILD_421;
+    const rev41=path===BUILD_41||path===BUILD_421||path===BUILD_422;
     const rev354=rev41||path===BUILD_354;
     const megaChroma=path===BUILD_342||rev354;
     const rev332=path===BUILD_332||megaChroma;
     const config=rev332?{...RAID_252,weatherRaids:true,hordes:true,raidBreak:rev41}:learn252?RAID_252:RAID_BUILDS.slice(2).includes(path)?RAID_248:RAID_246;
     const elite=modern||['95e43dca13','5718a4349b','b2c3cb2405'].includes(path.split('.')[1]);
     return [path,{path,label,mode:'known',prediction:true,pity:modern,geodes:modern,modern,elite,config,ch:true,wild:true,spot:true,
-      rev332,megaChroma,rev354,rev41,hordes:rev332,learn252,directChroma:path===BUILD_292||teamRage,teamRage,lossCounts:teamRage,
+      rev332,megaChroma,rev354,rev41,splitGod:path===BUILD_422,hordes:rev332,learn252,directChroma:path===BUILD_292||teamRage,teamRage,lossCounts:teamRage,
       spotConfig:learn252?SPOT_252:SPOT_246,wildConfig:learn252?WILD_252:null,geodeConfig:learn252?GEODE_252:null}];
   }));
   const WAIT_CLIENT = {path:'',mode:'waiting',label:'等待游戏载入',prediction:false,elite:false};
@@ -746,6 +748,10 @@
     raids:'587ee1b1e8463913cd1a22f6',game:'93a92f5c043010ab6366898e',
     adventure:'a18c2ccbfedd3dc073924789',gems:'a36a2865c8a312bb1c43fbcd'
   };
+  const UPDATED_422={
+    adventure:'3b62e6c0116e32a9e7a3cdd3',game:'ced335ddc31eea2e90471386',
+    gems:'c42295613907f67ae07d1cf0',zones:'9fcceddcebf50fa5bf41f775'
+  };
   async function matchRule(key,raw,text,encoder,modernZones,current){
     const pairs=[RULE_DIGESTS,RULE_DIGESTS_252,RULE_DIGESTS_26,RULE_DIGESTS_27,RULE_DIGESTS_281,RULE_DIGESTS_29,RULE_DIGESTS_292,RULE_DIGESTS_312,RULE_DIGESTS_32]
       .map(profile=>profile[key]).filter(Boolean);
@@ -755,7 +761,8 @@
     if(!relevant)return raw;
     const digest=(await checksum(encoder.encode(canonical(relevant)))).slice(0,24);
     const update=RULE_DIGESTS_332[key];
-    if(digest===UPDATED_41[key]||digest===UPDATED_421[key]){
+    if(digest===UPDATED_41[key]||digest===UPDATED_421[key]||digest===UPDATED_422[key]){
+      if(key==='game'&&digest===UPDATED_422.game)current.add('splitGod');
       current.add(key);
       current.add('41:'+key);
       if(key==='levels')return CHECKSUMS.levels[0];
@@ -835,6 +842,7 @@
     const gemPrices=matched.includes('rank')?gemPriceTable(parts.rank):undefined;
     if(support.ch&&support.lossCounts)bad.delete('raids');
     return {label:version?'v'+version:id,mode:'checked',...support,route246,modern,elite:elite&&sameLearn&&!mixed,rev332,megaChroma,rev354,rev41,hordes,learn252,directChroma,teamRage,weekly:weekly&&!mixed&&sameRaid,matched,gemPrices,
+      splitGod:rev41&&current.has('splitGod'),
       changed:[...bad].filter(k=>!(route246&&k==='daily') && !(support.pity&&(
         Object.hasOwn(PITY_RULES,k)&&[PITY_RULES[k],PITY_252[k]].includes(hashes[k]) || k==='raidConfig'&&support.config)))};
   }
@@ -3097,12 +3105,15 @@
           const n = count(s.mega?.[c]?.[k]?.[0]);
           if (n) wallet[c + '.' + k] = n;
         }
-      const godForms=D.rev41?new Set([...s.mons,...(s.pension?.mons||[]).map(o=>o.mon),
-        ...(s.under?.slots||[]).flatMap(o=>o.mons||[])].filter(m=>m&&!m.lent&&m.rank>=5&&facts[m.id]?.sp===493).map(m=>m.id)).size:0;
+      const godForms=[new Set(),new Set()];
+      if(D.rev41)for(const m of [...s.mons,...(s.pension?.mons||[]).map(o=>o.mon),
+        ...(s.under?.slots||[]).flatMap(o=>o.mons||[])]){
+        if(m&&!m.lent&&m.rank>=5&&facts[m.id]?.sp===493)godForms[D.splitGod&&m.shiny?1:0].add(+m.id);
+      }
       targets.sort((a, b) => Number(!!b.live) - Number(!!a.live) || b.chroma - a.chroma);
       return {
         targets,
-        godBonus:godForms>=18 ? .2 : godForms*.01,
+        godBonus:godForms.map(ids=>[...ids]),
         raid,
         mons,
         others,
@@ -3149,7 +3160,13 @@
       const d = facts[m.id],
         lv = m.lv,
         rank = m.r <= f.t ? m.r : f.t + (m.r - f.t) * 0.1;
-      const god = D.rev41&&d.sp===493&&!m.chroma ? p.godBonus||0 : 0;
+      let god=0;
+      if(D.rev41&&d.sp===493&&!m.chroma){
+        // 预演升至Ⅴ阶时，把新形态加入本次计数，不改存档或其他方案。
+        const ids=p.godBonus?.[D.splitGod&&m.sh?1:0]||[];
+        const forms=ids.length+Number(m.r>=5&&!ids.includes(m.id));
+        god=forms>=18 ? .2 : forms*.01;
+      }
       const scale = (1+god) * (1 + (m.chroma ? D.chroma.boost : m.sh ? p.bonus[d.reg] || 0 : 0)) * 1.15 ** rank;
       const values = d.stats.map((base, i) => {
         const k = attributes[i],
@@ -6456,7 +6473,7 @@
         throw Error(
           c.mode === 'checked' && clientFor(b).elite ? '队伍或图鉴数据不完整，已暂停试算' : checkMessage(c, 'elite'),
         );
-      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || !!db.directChroma!==!!c.directChroma || !!db.teamRage!==!!c.teamRage || !!db.rev332!==!!c.rev332 || !!db.megaChroma!==!!c.megaChroma || !!db.rev354!==!!c.rev354 || !!db.rev41!==!!c.rev41 || priceSource!==c.gemPrices) {
+      if (!!db.modern !== !!c.modern || !!db.learn252!==!!c.learn252 || !!db.directChroma!==!!c.directChroma || !!db.teamRage!==!!c.teamRage || !!db.rev332!==!!c.rev332 || !!db.megaChroma!==!!c.megaChroma || !!db.rev354!==!!c.rev354 || !!db.rev41!==!!c.rev41 || !!db.splitGod!==!!c.splitGod || priceSource!==c.gemPrices) {
         db = eliteRulesFor(c);
         priceSource=c.gemPrices;
         if(priceSource)db.gemPrices=priceSource.slice();
@@ -12670,7 +12687,9 @@
   }
 
   function eliteRulesFor(c) {
-    return eliteRules(c.modern,c.learn252,c.directChroma,c.teamRage,c.rev332,c.megaChroma,c.rev354,c.rev41);
+    const d=eliteRules(c.modern,c.learn252,c.directChroma,c.teamRage,c.rev332,c.megaChroma,c.rev354,c.rev41);
+    d.splitGod=!!c.splitGod;
+    return d;
   }
 
   function eliteRules(modern,learn252=false,directChroma=false,teamRage=false,rev332=false,megaChroma=false,rev354=false,rev41=false) {
